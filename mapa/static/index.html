@@ -9,15 +9,25 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
+  <!-- MarkerCluster: agrupa los marcadores cercanos cuando hay poco zoom -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
+  <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
   <style>
     html, body { margin: 0; height: 100%; }
     #mapa { height: 100%; }
+    /* Círculo de un grupo de marcadores: el color de fondo se pone desde JavaScript */
+    .grupo div {
+      width: 34px; height: 34px; border-radius: 50%; border: 2px solid white;
+      display: flex; align-items: center; justify-content: center;
+      color: white; font: bold 12px sans-serif; box-shadow: 0 0 4px rgba(0,0,0,.4);
+    }
   </style>
 </head>
 <body>
   <div id="mapa"></div>
 
   <script>
+    
     // 1. Crear el mapa centrado en Valencia.
     //    preferCanvas: dibuja los círculos en un solo lienzo -> mucho más rápido con 1000+ paradas.
     const mapa = L.map("mapa", { preferCanvas: true }).setView([39.4699, -0.3763], 13);
@@ -28,10 +38,35 @@
       attribution: "&copy; OpenStreetMap",
     }).addTo(mapa);
 
-    // 3. Una "capa" por tipo: un grupo de marcadores que se puede encender y apagar entero.
+    // 3. Iconos de los grupos (cuando varios marcadores cercanos se juntan en uno).
+    //    Bicis: suma de bicis libres, con color según la media por estación.
+    function iconoGrupoBicis(grupo) {
+      const estaciones = grupo.getAllChildMarkers();
+      let total = 0;
+      for (const m of estaciones) total += m.options.bicis;
+      const media = total / estaciones.length;
+      const color = colorBicis(media === 0 ? 0 : Math.round(media));
+      return L.divIcon({ className: "grupo", iconSize: [34, 34],
+                         html: `<div style="background:${color}">${total}</div>` });
+    }
+
+    //    Bus: cuántas paradas hay en el grupo.
+    function iconoGrupoBus(grupo) {
+      return L.divIcon({ className: "grupo", iconSize: [34, 34],
+                         html: `<div style="background:#7b3fa0">${grupo.getChildCount()}</div>` });
+    }
+
+    // El metro va en su propia "capa de dibujo" (pane) por encima de todo: zIndex mayor.
+    mapa.createPane("metro");
+    mapa.getPane("metro").style.zIndex = 650;
+
+    // Una "capa" por tipo. Bici y bus agrupan sus marcadores hasta el zoom 16;
+    // el metro no se agrupa (son pocas estaciones y sirven de referencia).
     const capas = {
-      bici: L.layerGroup().addTo(mapa),
-      bus: L.layerGroup().addTo(mapa),
+      bici: L.markerClusterGroup({ iconCreateFunction: iconoGrupoBicis, disableClusteringAtZoom: 16,
+                                   maxClusterRadius: 50, showCoverageOnHover: false }).addTo(mapa),
+      bus: L.markerClusterGroup({ iconCreateFunction: iconoGrupoBus, disableClusteringAtZoom: 16,
+                                  maxClusterRadius: 60, showCoverageOnHover: false }).addTo(mapa),
       metro: L.layerGroup().addTo(mapa),
     };
     // El cuadro de arriba a la derecha con las casillas para encender/apagar cada capa.
@@ -49,9 +84,10 @@
     }
 
     function estilo(tipo, p) {
-      if (tipo === "bici") return { radius: 7, color: colorBicis(p.bicis), fillOpacity: 0.8 };
-      if (tipo === "bus") return { radius: 4, color: "#d62728", fillOpacity: 0.6 };
-      return { radius: 8, color: "#1f4e9c", fillOpacity: 0.9 };          // metro
+      // "bicis" no es una opción de Leaflet: la guardamos para sumarla en iconoGrupoBicis.
+      if (tipo === "bici") return { radius: 7, color: colorBicis(p.bicis), fillOpacity: 0.8, bicis: p.bicis };
+      if (tipo === "bus") return { radius: 5, color: "#7b3fa0", fillOpacity: 0.6 };
+      return { radius: 8, color: "#1f4e9c", fillOpacity: 0.9, pane: "metro" };     // metro, encima       // metro
     }
 
     function textoPopup(tipo, p) {

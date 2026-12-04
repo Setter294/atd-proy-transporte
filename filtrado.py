@@ -5,8 +5,7 @@ Cada fuente devuelve los datos a su manera:
   - líneas: "L1" en Barcelona, "1" en Madrid, 6 (un número) en Valencia
   - tiempo: minutos en unas fuentes y segundos en otras; a veces sin dato (None)
   - repetidos y estaciones con el dato congelado
-Aquí se homogeneiza todo con lo visto en la UD3: cadenas (strip, split), expresiones regulares (re),
-fechas (datetime) y pandas (DataFrame, drop_duplicates, fillna).
+Aquí se homogeneiza todo, con motivo de lo anterior, como si usaramos open refine para limpiar los datos.
 """
 import re
 from datetime import datetime, timedelta
@@ -15,7 +14,8 @@ import pandas as pd
 
 COLUMNAS_BICIS = ["ciudad", "id", "estacion", "bicis", "anclajes_libres", "actualizado"]
 COLUMNAS_LLEGADAS = ["ciudad", "medio", "parada", "linea", "destino", "minutos"]
-PALABRAS_PEQUENAS = {"de", "del", "la", "las", "los", "el", "y", "i", "en", "dels", "els", "les"}
+PALABRAS_PEQUENAS = {"de", "del", "la", "las", "los", "el", "y", "i", "en", "dels", "els", "les"} 
+# particulas problematicas
 MAXIMA_ANTIGUEDAD = timedelta(hours=1)
 
 
@@ -37,7 +37,7 @@ def limpiar_nombre(texto):
 
 
 def limpiar_linea(valor, medio):
-    """Metro: siempre con L delante ('1' -> 'L1'). Bus: sin ceros a la izquierda ('014' -> '14')."""
+    """Metro: siempre con L linea = linea.lstrip("0") or lineadelante ('1' -> 'L1'). Bus: sin ceros a la izquierda ('014' -> '14')."""
     linea = str(valor).strip().upper()
     if medio == "metro" and not linea.startswith(("L", "ML", "R")):
         linea = "L" + linea

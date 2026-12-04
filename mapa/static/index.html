@@ -10,7 +10,6 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
   <style>
-    /* El mapa ocupa toda la pantalla */
     html, body { margin: 0; height: 100%; }
     #mapa { height: 100%; }
   </style>
@@ -20,7 +19,8 @@
 
   <script>
     // 1. Crear el mapa centrado en Valencia.
-    const mapa = L.map("mapa").setView([39.4699, -0.3763], 13);
+    //    preferCanvas: dibuja los círculos en un solo lienzo -> mucho más rápido con 1000+ paradas.
+    const mapa = L.map("mapa", { preferCanvas: true }).setView([39.4699, -0.3763], 13);
 
     // 2. Fondo de OpenStreetMap.
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
@@ -28,31 +28,59 @@
       attribution: "&copy; OpenStreetMap",
     }).addTo(mapa);
 
-    // 3. Color según las bicis libres: rojo = ninguna, naranja = pocas, verde = bastantes.
+    // 3. Una "capa" por tipo: un grupo de marcadores que se puede encender y apagar entero.
+    const capas = {
+      bici: L.layerGroup().addTo(mapa),
+      bus: L.layerGroup().addTo(mapa),
+      metro: L.layerGroup().addTo(mapa),
+    };
+    // El cuadro de arriba a la derecha con las casillas para encender/apagar cada capa.
+    L.control.layers(null, {
+      "Valenbisi": capas.bici,
+      "Bus EMT": capas.bus,
+      "Metrovalencia": capas.metro,
+    }).addTo(mapa);
+
+    // 4. Cómo se ve cada tipo.
     function colorBicis(bicis) {
       if (bicis === 0) return "red";
       if (bicis < 5) return "orange";
       return "green";
     }
 
-    // 4. Pedir las estaciones al server y pintar un círculo por cada una.
-    fetch("/api/paradas")
-      .then(respuesta => {
-        if (!respuesta.ok) throw new Error("Valenbisi no responde ahora mismo");
-        return respuesta.json();
-      })       
-      .then(estaciones => {
-        for (const e of estaciones) {
-          L.circleMarker([e.latitud, e.longitud], {
-            radius: 7,
-            color: colorBicis(e.bicis),
-            fillOpacity: 0.8,
-          })
-            .bindPopup(`<b>${e.nombre}</b><br>${e.bicis} bicis · ${e.anclajes_libres} anclajes libres`)
-            .addTo(mapa);
-        }
-      })
-      .catch(error => alert("No se han podido cargar las estaciones: " + error));
+    function estilo(tipo, p) {
+      if (tipo === "bici") return { radius: 7, color: colorBicis(p.bicis), fillOpacity: 0.8 };
+      if (tipo === "bus") return { radius: 4, color: "#d62728", fillOpacity: 0.6 };
+      return { radius: 8, color: "#1f4e9c", fillOpacity: 0.9 };          // metro
+    }
+
+    function textoPopup(tipo, p) {
+      if (tipo === "bici") {
+        return `<b>${p.nombre}</b><br>${p.bicis} bicis · ${p.anclajes_libres} anclajes libres`;
+      }
+      return `<b>${p.nombre}</b><br>${tipo === "bus" ? "Parada" : "Estación"} ${p.codigo}`;
+    }
+
+    // 5. Pedir las paradas de un tipo al server y pintarlas en su capa.
+    function cargar(tipo) {
+      fetch(`/api/paradas/${tipo}`)
+        .then(respuesta => {
+          if (!respuesta.ok) throw new Error(`${tipo}: el servidor ha respondido ${respuesta.status}`);
+          return respuesta.json();
+        })
+        .then(paradas => {
+          for (const p of paradas) {
+            L.circleMarker([p.latitud, p.longitud], estilo(tipo, p))
+              .bindPopup(textoPopup(tipo, p))
+              .addTo(capas[tipo]);
+          }
+        })
+        .catch(error => alert("No se han podido cargar las paradas. " + error.message));
+    }
+
+    cargar("bus");
+    cargar("metro");
+    cargar("bici");
   </script>
 </body>
 </html>

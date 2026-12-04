@@ -16,19 +16,43 @@
   </style>
 </head>
 <body>
-  <!-- Aquí dentro Leaflet pinta el mapa -->
   <div id="mapa"></div>
 
   <script>
-    // 1. Crear el mapa dentro del <div id="mapa">, centrado en Valencia con zoom 13.
-    //    Las coordenadas van como [latitud, longitud].
+    // 1. Crear el mapa centrado en Valencia.
     const mapa = L.map("mapa").setView([39.4699, -0.3763], 13);
 
-    // 2. Poner el fondo: las "teselas" (imágenes cuadradas) de OpenStreetMap.
+    // 2. Fondo de OpenStreetMap.
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 19,
       attribution: "&copy; OpenStreetMap",
     }).addTo(mapa);
+
+    // 3. Color según las bicis libres: rojo = ninguna, naranja = pocas, verde = bastantes.
+    function colorBicis(bicis) {
+      if (bicis === 0) return "red";
+      if (bicis < 5) return "orange";
+      return "green";
+    }
+
+    // 4. Pedir las estaciones al server y pintar un círculo por cada una.
+    fetch("/api/paradas")
+      .then(respuesta => {
+        if (!respuesta.ok) throw new Error("Valenbisi no responde ahora mismo");
+        return respuesta.json();
+      })       
+      .then(estaciones => {
+        for (const e of estaciones) {
+          L.circleMarker([e.latitud, e.longitud], {
+            radius: 7,
+            color: colorBicis(e.bicis),
+            fillOpacity: 0.8,
+          })
+            .bindPopup(`<b>${e.nombre}</b><br>${e.bicis} bicis · ${e.anclajes_libres} anclajes libres`)
+            .addTo(mapa);
+        }
+      })
+      .catch(error => alert("No se han podido cargar las estaciones: " + error));
   </script>
 </body>
 </html>

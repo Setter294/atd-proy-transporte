@@ -77,9 +77,12 @@ def info(tipo: str, id_parada: str):
         print(f"Tiempo real de {tipo} {id_parada} ha fallado:", error)
         raise HTTPException(status_code=503, detail="No hay datos en tiempo real ahora mismo")
 
+    # Algunos trenes vienen sin destino (null): mejor un texto claro que "Nan".
+    for d in datos:
+        d["destino"] = d.get("destino") or "Sin destino"
     # El mismo filtrado que usa main.py: líneas, destinos y minutos con el mismo formato.
     tabla = filtrado.llegadas(datos, "Valencia", tipo)
     return {
         "llegadas": tabla[["linea", "destino", "minutos"]].head(8).to_dict(orient="records"),
-        "incidencias": incidencias,
+        "incidencias": list(dict.fromkeys(incidencias)),   # quita repetidas sin cambiar el orden
     }

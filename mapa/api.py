@@ -16,8 +16,11 @@ import filtrado                        # el filtrado del repo, sin tocarlo
 from Valencia import valencia          # el módulo del repo, sin tocarlo
 from mapa import paradas_gtfs          # paradas de bus: stops.txt del GTFS de la EMT
 from mapa import paradas_metro         # estaciones de metro: API de FGV (con copia en disco)
+from mapa import cache                 # caché en memoria y 1 petición por segundo a cada fuente
 
 CARPETA = Path(__file__).parent
+CADUCIDAD_BICIS = 60          # segundos
+CADUCIDAD_LLEGADAS = 30       # segundos
 
 app = FastAPI(title="Mapa de transporte")
 app.mount("/static", StaticFiles(directory=CARPETA / "static"), name="static")
@@ -49,7 +52,7 @@ def paradas(tipo: str):
     """Paradas de un tipo: bici (en tiempo real), bus o metro."""
     if tipo == "bici":
         try:
-            return valencia.valenbisi()
+            return cache.obtener("bici", CADUCIDAD_BICIS, pedir_bicis)
         except Exception as error:     # sin conexión, tiempo agotado...
             print("Valenbisi ha fallado:", error)
             raise HTTPException(status_code=503, detail="Valenbisi no responde ahora mismo")
@@ -59,30 +62,39 @@ def paradas(tipo: str):
 
     raise HTTPException(status_code=404, detail=f"Tipo desconocido: {tipo}")
 
-
 @app.get("/api/info/{tipo}/{id_parada}")
 def info(tipo: str, id_parada: str):
     """Próximas llegadas a una parada de bus o estación de metro, en tiempo real."""
+    if tipo not in ["bus", "metro"]:
+        raise HTTPException(status_code=404, detail=f"Tipo sin tiempo real: {tipo}")
     try:
-        if tipo == "bus":
-            datos = valencia.emt(id_parada)
-            incidencias = []
-        elif tipo == "metro":
-            datos, incidencias = valencia.metro([int(id_parada)])
-        else:
-            raise HTTPException(status_code=404, detail=f"Tipo sin tiempo real: {tipo}")
-    except HTTPException:
-        raise
-    except Exception as error:          # la fuente no contesta...
+        return cache.obtener(f"{tipo}:{id_parada}", CADUCIDAD_LLEGADAS,
+                             lambda: pedir_llegadas(tipo, id_parada))
+    except Exception as error:          # la fuente no contesta, respuesta rara...
         print(f"Tiempo real de {tipo} {id_parada} ha fallado:", error)
         raise HTTPException(status_code=503, detail="No hay datos en tiempo real ahora mismo")
 
-    # Algunos trenes vienen sin destino (null): mejor un texto claro que "Nan".
+def pedir_bicis():
+    cache.turno("valenbisi")
+    return valencia.valenbisi()
+
+
+def pedir_llegadas(tipo, id_parada):
+    if tipo == "bus":
+        cache.turno("emt")
+        datos = valencia.emt(id_parada)
+        incidencias = []
+    else:
+        cache.turno("fgv")
+        datos, incidencias = valencia.metro([int(id_parada)])
+
+    # Algunos trenes vienen sin destino (null)
     for d in datos:
         d["destino"] = d.get("destino") or "Sin destino"
+
     # El mismo filtrado que usa main.py: líneas, destinos y minutos con el mismo formato.
     tabla = filtrado.llegadas(datos, "Valencia", tipo)
     return {
         "llegadas": tabla[["linea", "destino", "minutos"]].head(8).to_dict(orient="records"),
-        "incidencias": list(dict.fromkeys(incidencias)),   # quita repetidas sin cambiar el orden
+        "incidencias": list(dict.fromkeys(incidencias)),
     }

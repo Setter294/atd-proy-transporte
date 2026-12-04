@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mapa de transporte</title>
+
+  <!-- Leaflet: la librería que dibuja el mapa (su CSS y su JS) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <style>
+    /* El mapa ocupa toda la pantalla */
+    html, body { margin: 0; height: 100%; }
+    #mapa { height: 100%; }
+  </style>
+</head>
+<body>
+  <!-- Aquí dentro Leaflet pinta el mapa -->
+  <div id="mapa"></div>
+
+  <script>
+    // 1. Crear el mapa dentro del <div id="mapa">, centrado en Valencia con zoom 13.
+    //    Las coordenadas van como [latitud, longitud].
+    const mapa = L.map("mapa").setView([39.4699, -0.3763], 13);
+
+    // 2. Poner el fondo: las "teselas" (imágenes cuadradas) de OpenStreetMap.
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: "&copy; OpenStreetMap",
+    }).addTo(mapa);
+  </script>
+</body>
+</html>

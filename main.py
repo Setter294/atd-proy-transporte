@@ -1,12 +1,13 @@
 """Programa principal del proyecto: une todos los módulos en un único flujo.
 
-Flujo:  usuario elige ciudad y medio  ->  módulo de la ciudad pide los datos a su API
+Flujo:  usuario elige ciudad y medio  en servidor.py que es el punto de entrada  
+        ->  módulo de la ciudad pide los datos a su API
         ->  filtrado.py los homogeneiza  ->  tiempo.py avisa si llueve (bicis)
         ->  se enseña una tabla y se guarda en un CSV  ->  vuelta al menú
 
 Ejecutar (desde esta carpeta):  python3 main.py                 (menú)
                                python3 main.py Valencia bici   (una consulta directa, sin menú)
-Cada módulo también funciona solo:  python3 Valencia/valencia.py
+Cada módulo también puede funcionar independientemente:  python3 Valencia/valencia.py
 """
 import os
 import sys
@@ -27,7 +28,7 @@ NOMBRES = {
     "Barcelona": {"bici": "Bicing", "bus": "Bus TMB", "metro": "Metro TMB"},
 }
 CARPETA_CSV = "datos"
-
+# Nombres es ciudad[medio transporte][servicio]
 
 # ============================================================ 1. Obtener los datos (módulos de cada ciudad)
 def obtener(ciudad, medio):
@@ -78,15 +79,45 @@ def obtener(ciudad, medio):
     return datos
 
 
-# ============================================================ 2. Consulta completa
-def consultar(ciudad, medio):
+# ================= 2. Consulta completa
+# ponemos docstrings
+
+
+def consultar_datos(ciudad, medio): # funcion para servidor, CON RETURN, **CLAVE**
+    datos = obtener(ciudad, medio)
+
+    if medio == "bici":
+        return filtrado.bicis(datos, ciudad)
+
+    return filtrado.llegadas(datos, ciudad, medio)
+
+
+def mensaje_tiempo(ciudad):
+    actual = tiempo.tiempo(ciudad)
+
+    if not actual:
+        return f"No hay datos de tiempo en {ciudad} actualmente. Quizá la API de AEMET está caída. Siempre igual"
+
+    if actual["llueve"]:
+        return (
+            f"¡AVISO! Está lloviendo en {ciudad} "
+            f"({actual['precipitacion']} mm). Quizá mejor bus o metro.Circula con cuidado y refugiate si puedes"
+        )
+
+    return f"Tiempo en {ciudad}: {actual['temperatura']} °C, no llueve. ¡A pedalear!"
+
+
+def consultar(ciudad, medio): #EN DESUSO
+
+    """Pide los datos a la fuente, los filtra, avisa si llueve. ejemplo de uso: consultar("Valencia", "bici")"""
+
     fuente = NOMBRES[ciudad][medio]
     print(f"\nPidiendo los datos de {fuente}...")
     datos = obtener(ciudad, medio)
 
-    # Filtrado: mismas columnas y formato para todas las fuentes.
+    # filtrado devuelve un DATAFRAME sin repetidos
     if medio == "bici":
-        tabla = filtrado.bicis(datos, ciudad)
+        tabla = filtrado.bicis(datos, ciudad) # parametro de entrada
     else:
         tabla = filtrado.llegadas(datos, ciudad, medio)
     print(f"{fuente}: {len(datos)} datos recibidos, {len(tabla)} tras el filtrado.")
@@ -95,9 +126,10 @@ def consultar(ciudad, medio):
     if medio == "bici":
         t = tiempo.tiempo(ciudad)
         if t and t["llueve"]:
-            print(f"  ¡AVISO! Está lloviendo en {ciudad} ({t['precipitacion']} mm). Quizá mejor bus o metro.")
+            print(f"  ¡AVISO! Está lloviendo en {ciudad} ({t['precipitacion']} mm). \
+                  Quizá mejor bus o metro. Circula con cuidado y refugiate si puedes.")
         elif t:
-            print(f"  Tiempo en {ciudad}: {t['temperatura']} °C, no llueve.")
+            print(f"  Tiempo en {ciudad}: {t['temperatura']} °C, no llueve.  ¡A pedalear!")
 
     if tabla.empty:
         print("  No hay datos ahora mismo.")
@@ -112,8 +144,11 @@ def consultar(ciudad, medio):
     tabla.to_csv(fichero, index=False, encoding="utf-8")
     print(f"Guardado en {fichero}")
 
+    # devuelve none porque crea ficheros para que lo veas tu
 
-# ============================================================ 3. Menú (interacción con el usuario)
+# ================= 3. Menú (interacción con el usuario)  # DEPRECATED, ahora lo hace servidor.py
+
+
 def elegir(pregunta, opciones):
     """Enseña las opciones numeradas y devuelve la elegida (None si el usuario escribe 0)."""
     while True:

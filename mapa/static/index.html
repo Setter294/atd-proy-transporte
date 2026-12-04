@@ -58,7 +58,35 @@
       if (tipo === "bici") {
         return `<b>${p.nombre}</b><br>${p.bicis} bicis · ${p.anclajes_libres} anclajes libres`;
       }
-      return `<b>${p.nombre}</b><br>${tipo === "bus" ? "Parada" : "Estación"} ${p.codigo}`;
+      return `<b>${p.nombre}</b><br>${tipo === "bus" ? "Parada" : "Estación"} ${p.codigo}<br><i>Cargando llegadas...</i>`;
+    }
+
+    // 4b. Texto del popup cuando ya han llegado los datos en tiempo real.
+    function textoLlegadas(tipo, p, datos) {
+      let html = `<b>${p.nombre}</b><br>${tipo === "bus" ? "Parada" : "Estación"} ${p.codigo}<br>`;
+      if (datos.llegadas.length === 0) {
+        html += "No hay llegadas previstas ahora mismo";
+      }
+      for (const l of datos.llegadas) {
+        const cuando = l.minutos === 0 ? "llegando" : `${l.minutos} min`;
+        html += `<br><b>${l.linea}</b> → ${l.destino}: ${cuando}`;
+      }
+      for (const texto of datos.incidencias) {
+        html += `<br><small>⚠ ${texto}</small>`;
+      }
+      return html;
+    }
+
+    // 4c. Al abrir el popup de una parada de bus o metro, pedir sus llegadas al servidor.
+    function pedirLlegadas(marcador, tipo, p) {
+      fetch(`/api/info/${tipo}/${p.id}`)
+        .then(respuesta => {
+          if (!respuesta.ok) throw new Error(respuesta.status);
+          return respuesta.json();
+        })
+        .then(datos => marcador.setPopupContent(textoLlegadas(tipo, p, datos)))
+        .catch(() => marcador.setPopupContent(
+          `<b>${p.nombre}</b><br>No hay datos en tiempo real ahora mismo`));
     }
 
     // 5. Pedir las paradas de un tipo al server y pintarlas en su capa.
@@ -70,9 +98,16 @@
         })
         .then(paradas => {
           for (const p of paradas) {
-            L.circleMarker([p.latitud, p.longitud], estilo(tipo, p))
+            const marcador = L.circleMarker([p.latitud, p.longitud], estilo(tipo, p))
               .bindPopup(textoPopup(tipo, p))
               .addTo(capas[tipo]);
+            if (tipo !== "bici") {
+              // Cada vez que se abre el popup, "Cargando..." y se piden los datos al momento.
+              marcador.on("popupopen", () => {
+                marcador.setPopupContent(textoPopup(tipo, p));
+                pedirLlegadas(marcador, tipo, p);
+              });
+            }
           }
         })
         .catch(error => alert("No se han podido cargar las paradas. " + error.message));

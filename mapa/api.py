@@ -12,9 +12,10 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from Valencia import valencia
-from mapa import paradas_gtfs
-from mapa import paradas_metro
+import filtrado                        # el filtrado del repo, sin tocarlo
+from Valencia import valencia          # el módulo del repo, sin tocarlo
+from mapa import paradas_gtfs          # paradas de bus: stops.txt del GTFS de la EMT
+from mapa import paradas_metro         # estaciones de metro: API de FGV (con copia en disco)
 
 CARPETA = Path(__file__).parent
 
@@ -57,3 +58,28 @@ def paradas(tipo: str):
         return PARADAS_FIJAS[tipo]
 
     raise HTTPException(status_code=404, detail=f"Tipo desconocido: {tipo}")
+
+
+@app.get("/api/info/{tipo}/{id_parada}")
+def info(tipo: str, id_parada: str):
+    """Próximas llegadas a una parada de bus o estación de metro, en tiempo real."""
+    try:
+        if tipo == "bus":
+            datos = valencia.emt(id_parada)
+            incidencias = []
+        elif tipo == "metro":
+            datos, incidencias = valencia.metro([int(id_parada)])
+        else:
+            raise HTTPException(status_code=404, detail=f"Tipo sin tiempo real: {tipo}")
+    except HTTPException:
+        raise
+    except Exception as error:          # la fuente no contesta...
+        print(f"Tiempo real de {tipo} {id_parada} ha fallado:", error)
+        raise HTTPException(status_code=503, detail="No hay datos en tiempo real ahora mismo")
+
+    # El mismo filtrado que usa main.py: líneas, destinos y minutos con el mismo formato.
+    tabla = filtrado.llegadas(datos, "Valencia", tipo)
+    return {
+        "llegadas": tabla[["linea", "destino", "minutos"]].head(8).to_dict(orient="records"),
+        "incidencias": incidencias,
+    }

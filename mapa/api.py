@@ -1,14 +1,3 @@
-"""Servidor del mapa.
-
-Rutas ({ciudad} = valencia, madrid o barcelona; {tipo} = bici, bus o metro):
-  /                                   -> la página del mapa (static/index.html)
-  /api/{ciudad}/paradas/{tipo}        -> paradas de un tipo (las bicis, en tiempo real)
-  /api/{ciudad}/info/{tipo}/{id}      -> próximas llegadas a una parada de bus o metro
-
-Ejecutar desde la RAÍZ del repo (no desde mapa/):
-    uvicorn mapa.api:app --reload
-y abrir en el navegador:  http://localhost:8000
-"""
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -19,6 +8,7 @@ import filtrado
 from Barcelona import barcelona
 from Madrid import madrid
 from Valencia import valencia
+from Tiempo import tiempo
 from mapa import cache
 from mapa import gbfs
 from mapa import paradas_gtfs
@@ -34,6 +24,7 @@ CADUCIDAD_BICIS = 60                    # segundos
 CADUCIDAD_LLEGADAS = 30                 # segundos
 CADUCIDAD_POSICIONES = 24 * 3600        # 1 día
 CADUCIDAD_TOKEN = 23 * 3600             # 24h
+CADUCIDAD_TIEMPO = 10 * 60              # 10min
 
 app = FastAPI(title="Mapa de transporte")
 app.mount("/static", StaticFiles(directory=CARPETA / "static"), name="static")
@@ -84,6 +75,16 @@ def paradas(ciudad: str, tipo: str):
 
     raise HTTPException(status_code=404, detail=f"Tipo desconocido: {tipo}")
 
+@app.get("/api/{ciudad}/tiempo")
+def tiempo_ciudad(ciudad: str):
+    """Temperatura y si llueve en la ciudad"""
+    if ciudad not in CIUDADES:
+        raise HTTPException(status_code=404, detail=f"Ciudad desconocida: {ciudad}")
+    try:
+        return cache.obtener(f"tiempo:{ciudad}", CADUCIDAD_TIEMPO, lambda: pedir_tiempo(ciudad))
+    except Exception as error:
+        print(f"Tiempo de {ciudad} ha fallado:", error)
+        raise HTTPException(status_code=503, detail="No hay datos del tiempo ahora mismo")
 
 @app.get("/api/{ciudad}/info/{tipo}/{id_parada}")
 def info(ciudad: str, tipo: str, id_parada: str):
@@ -167,3 +168,11 @@ def login_emt_madrid():
     if not token:
         raise RuntimeError("El login de la EMT de Madrid ha fallado.")
     return token
+
+
+def pedir_tiempo(ciudad):
+    cache.turno("open-meteo")
+    datos = tiempo.tiempo(ciudad.capitalize())
+    if datos is None:
+        raise RuntimeError("Open-Meteo no responde")
+    return datos

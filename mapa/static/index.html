@@ -43,6 +43,11 @@
     }
     #cartel h1 { margin: 0; font-size: 17px; line-height: 1.2; font-weight: 700; }
     #cartel h1 small { display: block; font-size: 12px; font-weight: 400; color: var(--gris); }
+    /* Tiempo de la ciudad, dentro del cartel */
+    #tiempo { display: flex; align-items: center; gap: 6px; font-size: 15px; font-weight: 700; white-space: nowrap; }
+    #tiempo svg { width: 24px; height: 24px; }
+    #tiempo small { font-weight: 400; color: var(--gris); font-size: 13px; }
+    #tiempo.lluvia { color: #1f6fb2; }
     #ciudades { display: flex; gap: 2px; background: #eef1f4; border-radius: 999px; padding: 4px; }
     #ciudades button {
       font: 700 15px var(--letra); color: var(--gris); background: transparent;
@@ -114,6 +119,10 @@
     .incidencia { background: var(--aviso); border-radius: 12px; padding: 6px 8px; margin-top: 8px; font-size: 12px; }
     .bicis-grande { display: flex; gap: 18px; padding: 6px 0 2px; }
     .bicis-grande b { font-size: 26px; display: block; line-height: 1; }
+    .clima { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 8px 10px;
+             border-radius: 12px; background: #f1f4f6; font-size: 13px; }
+    .clima svg { width: 22px; height: 22px; flex: none; }
+    .clima.lluvia { background: #e3f0fb; color: #174f80; }
 
     @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 
@@ -126,6 +135,7 @@
       .ficha { min-width: 0; flex: 1; padding-right: 8px; }
       .ficha .cuenta { display: none; }
       #leyenda { display: none; }
+      #tiempo { order: 3; }
       .leaflet-control-zoom { display: none; }     /* en el móvil se hace zoom con los dedos */
     }
   </style>
@@ -135,6 +145,7 @@
 
   <div id="cartel">
     <h1>Transporte en tiempo real<small>Toca una parada para ver sus llegadas</small></h1>
+    <div id="tiempo" aria-live="polite"></div>
     <nav id="ciudades" aria-label="Ciudad">
       <button data-ciudad="valencia">Valencia</button>
       <button data-ciudad="madrid">Madrid</button>
@@ -174,6 +185,16 @@
                 <circle cx="9.5" cy="13.5" r=".6"/><circle cx="14.5" cy="13.5" r=".6"/></svg>`,
     };
     const COLOR_TIPO = { bus: "var(--bus)", metro: "var(--metro)" };
+
+    // Iconos del tiempo: sol, nubes o lluvia.
+    const ICONOS_TIEMPO = {
+      sol: `<svg viewBox="0 0 24 24" fill="none" stroke="#e39a2d" stroke-width="2" stroke-linecap="round">
+              <circle cx="12" cy="12" r="4.5"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>`,
+      nubes: `<svg viewBox="0 0 24 24" fill="none" stroke="#5b6b77" stroke-width="2" stroke-linejoin="round">
+                <path d="M7 18h10a4 4 0 0 0 .5-8 6 6 0 0 0-11.4 1.5A3.3 3.3 0 0 0 7 18z"/></svg>`,
+      lluvia: `<svg viewBox="0 0 24 24" fill="none" stroke="#1f6fb2" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                 <path d="M7 14h10a4 4 0 0 0 .5-8 6 6 0 0 0-11.4 1.5A3.3 3.3 0 0 0 7 14z"/><path d="M8 17l-1 3M12 17l-1 3M16 17l-1 3"/></svg>`,
+    };
 
     // Poner los iconos en las fichas de capas.
     for (const ficha of document.querySelectorAll(".ficha")) {
@@ -254,7 +275,44 @@
       return cabecera("bici", p, colorBicis(p.bicis)) +
         `<div class="cuerpo"><div class="bicis-grande">
            <div><b>${p.bicis}</b>bicis libres</div><div><b>${p.anclajes_libres}</b>anclajes libres</div>
-         </div></div>`;
+         </div>${textoClima()}</div>`;
+    }
+
+    // ================================================================ 4b. El tiempo (Tiempo/tiempo.py del repo)
+    let tiempoActual = null;          // lo último que ha dicho el servidor para la ciudad elegida
+
+    function iconoTiempo(t) {
+      if (t.llueve) return "lluvia";
+      return t.codigo <= 1 ? "sol" : "nubes";     // códigos WMO: 0 despejado, 1 casi despejado
+    }
+
+    // Recuadro del tiempo dentro del popup de una bici.
+    function textoClima() {
+      if (tiempoActual === null) return "";
+      const t = tiempoActual;
+      const frase = t.llueve ? "Está lloviendo ahora mismo: mejor coger otro transporte"
+                             : "No llueve ahora mismo";
+      return `<div class="clima ${t.llueve ? "lluvia" : ""}">${ICONOS_TIEMPO[iconoTiempo(t)]}
+                <span><b>${Math.round(t.temperatura)} °C</b> · ${frase}</span></div>`;
+    }
+
+    function pedirTiempo(ciudad) {
+      const caja = document.getElementById("tiempo");
+      tiempoActual = null;
+      caja.innerHTML = "";
+      fetch(`/api/${ciudad}/tiempo`)
+        .then(respuesta => {
+          if (!respuesta.ok) throw new Error(respuesta.status);
+          return respuesta.json();
+        })
+        .then(t => {
+          if (ciudad !== ciudadActual) return;
+          tiempoActual = t;
+          caja.className = t.llueve ? "lluvia" : "";
+          caja.innerHTML = `${ICONOS_TIEMPO[iconoTiempo(t)]}${Math.round(t.temperatura)} °C
+                            <small>${t.llueve ? "Lloviendo" : "Sin lluvia"}</small>`;
+        })
+        .catch(() => { caja.innerHTML = ""; });     // sin datos del tiempo: simplemente no se muestra
     }
 
     function popupLlegadas(tipo, p, datos) {
@@ -309,6 +367,7 @@
             const marcador = L.marker([p.latitud, p.longitud], { icon: icono(tipo, p), bicis: p.bicis, title: p.nombre });
             if (tipo === "bici") {
               marcador.bindPopup(popupBici(p));
+              marcador.on("popupopen", () => marcador.setPopupContent(popupBici(p)));
             } else {
               marcador.bindPopup(popupLlegadas(tipo, p, null));
               marcador.on("popupopen", () => pedirLlegadas(marcador, ciudad, tipo, p));
@@ -350,6 +409,7 @@
       for (const boton of document.querySelectorAll("#ciudades button")) {
         boton.setAttribute("aria-pressed", String(boton.dataset.ciudad === ciudad));
       }
+      pedirTiempo(ciudad);
       cargar(ciudad, "metro");
       cargar(ciudad, "bus");
       cargar(ciudad, "bici");

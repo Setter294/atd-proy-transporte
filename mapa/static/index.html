@@ -21,16 +21,31 @@
       display: flex; align-items: center; justify-content: center;
       color: white; font: bold 12px sans-serif; box-shadow: 0 0 4px rgba(0,0,0,.4);
     }
+    /* Botones para cambiar de ciudad, arriba en el centro, por encima del mapa */
+    #ciudades {
+      position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 1000;
+      display: flex; gap: 4px; background: white; padding: 4px; border-radius: 8px;
+      box-shadow: 0 1px 5px rgba(0,0,0,.4);
+    }
+    #ciudades button {
+      border: none; background: none; padding: 6px 12px; border-radius: 6px;
+      font: 14px sans-serif; cursor: pointer;
+    }
+    #ciudades button.activa { background: #1f4e9c; color: white; }
   </style>
 </head>
 <body>
   <div id="mapa"></div>
+  <div id="ciudades">
+    <button data-ciudad="valencia">Valencia</button>
+    <button data-ciudad="madrid">Madrid</button>
+    <button data-ciudad="barcelona">Barcelona</button>
+  </div>
 
   <script>
-    
-    // 1. Crear el mapa centrado en Valencia.
+    // 1. Crear el mapa (el centro se pone al elegir ciudad, al final del fichero).
     //    preferCanvas: dibuja los círculos en un solo lienzo -> mucho más rápido con 1000+ paradas.
-    const mapa = L.map("mapa", { preferCanvas: true }).setView([39.4699, -0.3763], 13);
+    const mapa = L.map("mapa", { preferCanvas: true });
 
     // 2. Fondo de OpenStreetMap.
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
@@ -56,24 +71,27 @@
                          html: `<div style="background:#7b3fa0">${grupo.getChildCount()}</div>` });
     }
 
-    // El metro va en su propia "capa de dibujo" (pane) por encima de todo: zIndex mayor.
-    mapa.createPane("metro");
-    mapa.getPane("metro").style.zIndex = 650;
+    //    Metro: cuántas estaciones hay en el grupo.
+    function iconoGrupoMetro(grupo) {
+      return L.divIcon({ className: "grupo", iconSize: [34, 34],
+                         html: `<div style="background:#1f4e9c">${grupo.getChildCount()}</div>` });
+    }
 
-    // Una "capa" por tipo. Bici y bus agrupan sus marcadores hasta el zoom 16;
-    // el metro no se agrupa (son pocas estaciones y sirven de referencia).
+    // Una "capa" por tipo. Las tres agrupan sus marcadores cercanos hasta el zoom 16.
+    function capaAgrupada(icono, radio) {
+      return L.markerClusterGroup({ iconCreateFunction: icono, disableClusteringAtZoom: 16,
+                                    maxClusterRadius: radio, showCoverageOnHover: false }).addTo(mapa);
+    }
     const capas = {
-      bici: L.markerClusterGroup({ iconCreateFunction: iconoGrupoBicis, disableClusteringAtZoom: 16,
-                                   maxClusterRadius: 50, showCoverageOnHover: false }).addTo(mapa),
-      bus: L.markerClusterGroup({ iconCreateFunction: iconoGrupoBus, disableClusteringAtZoom: 16,
-                                  maxClusterRadius: 60, showCoverageOnHover: false }).addTo(mapa),
-      metro: L.layerGroup().addTo(mapa),
+      bici: capaAgrupada(iconoGrupoBicis, 50),
+      bus: capaAgrupada(iconoGrupoBus, 60),
+      metro: capaAgrupada(iconoGrupoMetro, 40),
     };
     // El cuadro de arriba a la derecha con las casillas para encender/apagar cada capa.
     L.control.layers(null, {
-      "Valenbisi": capas.bici,
-      "Bus EMT": capas.bus,
-      "Metrovalencia": capas.metro,
+      "Bicis": capas.bici,
+      "Bus": capas.bus,
+      "Metro": capas.metro,
     }).addTo(mapa);
 
     // 4. Cómo se ve cada tipo.
@@ -87,7 +105,7 @@
       // "bicis" no es una opción de Leaflet: la guardamos para sumarla en iconoGrupoBicis.
       if (tipo === "bici") return { radius: 7, color: colorBicis(p.bicis), fillOpacity: 0.8, bicis: p.bicis };
       if (tipo === "bus") return { radius: 5, color: "#7b3fa0", fillOpacity: 0.6 };
-      return { radius: 8, color: "#1f4e9c", fillOpacity: 0.9, pane: "metro" };     // metro, encima       // metro
+      return { radius: 8, color: "#1f4e9c", fillOpacity: 0.9 };   
     }
 
     function textoPopup(tipo, p) {
@@ -114,8 +132,8 @@
     }
 
     // 4c. Al abrir el popup de una parada de bus o metro, pedir sus llegadas al servidor.
-    function pedirLlegadas(marcador, tipo, p) {
-      fetch(`/api/info/${tipo}/${p.id}`)
+    function pedirLlegadas(marcador, ciudad, tipo, p) {
+      fetch(`/api/${ciudad}/info/${tipo}/${p.id}`)
         .then(respuesta => {
           if (!respuesta.ok) throw new Error(respuesta.status);
           return respuesta.json();
@@ -125,14 +143,16 @@
           `<b>${p.nombre}</b><br>No hay datos en tiempo real ahora mismo`));
     }
 
-    // 5. Pedir las paradas de un tipo al server y pintarlas en su capa.
-    function cargar(tipo) {
-      fetch(`/api/paradas/${tipo}`)
+    // 5. Pedir las paradas de un tipo de una ciudad al servidor y pintarlas en su capa.
+    function cargar(ciudad, tipo) {
+      fetch(`/api/${ciudad}/paradas/${tipo}`)
         .then(respuesta => {
           if (!respuesta.ok) throw new Error(`${tipo}: el servidor ha respondido ${respuesta.status}`);
           return respuesta.json();
         })
         .then(paradas => {
+          // Si mientras llegaban los datos se ha cambiado de ciudad, no se pintan.
+          if (ciudad !== ciudadActual) return;
           for (const p of paradas) {
             const marcador = L.circleMarker([p.latitud, p.longitud], estilo(tipo, p))
               .bindPopup(textoPopup(tipo, p))
@@ -141,7 +161,7 @@
               // Cada vez que se abre el popup, "Cargando..." y se piden los datos al momento.
               marcador.on("popupopen", () => {
                 marcador.setPopupContent(textoPopup(tipo, p));
-                pedirLlegadas(marcador, tipo, p);
+                pedirLlegadas(marcador, ciudad, tipo, p);
               });
             }
           }
@@ -149,9 +169,31 @@
         .catch(error => alert("No se han podido cargar las paradas. " + error.message));
     }
 
-    cargar("bus");
-    cargar("metro");
-    cargar("bici");
+    // 6. Cambiar de ciudad: vaciar las capas, mover el mapa y pedir las paradas de la nueva.
+    const CENTROS = {
+      valencia: [39.4699, -0.3763],
+      madrid: [40.4168, -3.7038],
+      barcelona: [41.3874, 2.1686],
+    };
+    let ciudadActual = null;
+
+    function cambiarCiudad(ciudad) {
+      ciudadActual = ciudad;
+      for (const capa of Object.values(capas)) capa.clearLayers();
+      mapa.setView(CENTROS[ciudad], 13);
+      // Marcar el botón de la ciudad elegida.
+      for (const boton of document.querySelectorAll("#ciudades button")) {
+        boton.classList.toggle("activa", boton.dataset.ciudad === ciudad);
+      }
+      cargar(ciudad, "bus");
+      cargar(ciudad, "metro");
+      cargar(ciudad, "bici");
+    }
+
+    for (const boton of document.querySelectorAll("#ciudades button")) {
+      boton.addEventListener("click", () => cambiarCiudad(boton.dataset.ciudad));
+    }
+    cambiarCiudad("valencia");
   </script>
 </body>
 </html>

@@ -1,10 +1,13 @@
 """Servidor del mapa.
-Rutas:
-  /                      -> la página del mapa (static/index.html)
-  /api/paradas/bici      -> estaciones de Valenbisi, en tiempo real
-  /api/paradas/bus       -> paradas de la EMT (del GTFS)
-  /api/paradas/metro     -> estaciones de Metrovalencia (API de FGV)
 
+Rutas ({ciudad} = valencia, madrid o barcelona; {tipo} = bici, bus o metro):
+  /                                   -> la página del mapa (static/index.html)
+  /api/{ciudad}/paradas/{tipo}        -> paradas de un tipo (las bicis, en tiempo real)
+  /api/{ciudad}/info/{tipo}/{id}      -> próximas llegadas a una parada de bus o metro
+
+Ejecutar desde la RAÍZ del repo (no desde mapa/):
+    uvicorn mapa.api:app --reload
+y abrir en el navegador:  http://localhost:8000
 """
 from pathlib import Path
 
@@ -12,89 +15,154 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-import filtrado                        # el filtrado del repo, sin tocarlo
-from Valencia import valencia          # el módulo del repo, sin tocarlo
-from mapa import paradas_gtfs          # paradas de bus: stops.txt del GTFS de la EMT
-from mapa import paradas_metro         # estaciones de metro: API de FGV (con copia en disco)
-from mapa import cache                 # caché en memoria y 1 petición por segundo a cada fuente
+import filtrado
+from Barcelona import barcelona
+from Madrid import madrid
+from Valencia import valencia
+from mapa import cache
+from mapa import gbfs
+from mapa import paradas_gtfs
+from mapa import paradas_metro
+from mapa import paradas_repo
 
 CARPETA = Path(__file__).parent
-CADUCIDAD_BICIS = 60          # segundos
-CADUCIDAD_LLEGADAS = 30       # segundos
+CIUDADES = ["valencia", "madrid", "barcelona"]
+
+# Tiempo cada dato antes de volver a pedirlo 
+CADUCIDAD_BICIS = 60                    # segundos
+CADUCIDAD_LLEGADAS = 30                 # segundos
+CADUCIDAD_POSICIONES = 24 * 3600        # 1 día
+CADUCIDAD_TOKEN = 23 * 3600             # 24h
 
 app = FastAPI(title="Mapa de transporte")
 app.mount("/static", StaticFiles(directory=CARPETA / "static"), name="static")
 
-# Las paradas de bus y metro casi no cambian: se leen UNA vez, al arrancar el servidor,
-# y se guardan en memoria. Así cada petición no tiene que volver a leerlas.
+
+# bus y metro
+# Clave: (ciudad, tipo).
 LECTORES = {
-    "bus": lambda: paradas_gtfs.leer_paradas("bus"),
-    "metro": paradas_metro.leer_estaciones,
+    ("valencia", "bus"): lambda: paradas_gtfs.leer_paradas("bus"),
+    ("valencia", "metro"): paradas_metro.leer_estaciones,
+    ("madrid", "bus"): lambda: paradas_repo.leer_paradas("madrid", "bus"),
+    ("madrid", "metro"): lambda: paradas_repo.leer_paradas("madrid", "metro"),
+    ("barcelona", "bus"): lambda: paradas_repo.leer_paradas("barcelona", "bus"),
+    ("barcelona", "metro"): lambda: paradas_repo.leer_paradas("barcelona", "metro"),
 }
 PARADAS_FIJAS = {}
-for tipo, leer in LECTORES.items():
+for (ciudad, tipo), leer in LECTORES.items():
     try:
-        PARADAS_FIJAS[tipo] = leer()
-        print(f"{tipo}: {len(PARADAS_FIJAS[tipo])} paradas cargadas")
-    except Exception as error: 
-        print(f"No se han podido cargar las paradas de {tipo}:", error)
-        PARADAS_FIJAS[tipo] = []
+        PARADAS_FIJAS[(ciudad, tipo)] = leer()
+        print(f"{ciudad} {tipo}: {len(PARADAS_FIJAS[(ciudad, tipo)])} paradas cargadas")
+    except Exception as error:
+        print(f"No se han podido cargar las paradas de {ciudad} {tipo}:", error)
+        PARADAS_FIJAS[(ciudad, tipo)] = []
 
 
+# Rutas
 @app.get("/")
 def pagina_principal():
     """La página del mapa."""
     return FileResponse(CARPETA / "static" / "index.html")
 
 
-@app.get("/api/paradas/{tipo}")
-def paradas(tipo: str):
-    """Paradas de un tipo: bici (en tiempo real), bus o metro."""
+@app.get("/api/{ciudad}/paradas/{tipo}")
+def paradas(ciudad: str, tipo: str):
+    """Paradas de un tipo en una ciudad: bici (en tiempo real), bus o metro."""
+    if ciudad not in CIUDADES:
+        raise HTTPException(status_code=404, detail=f"Ciudad desconocida: {ciudad}")
+
     if tipo == "bici":
         try:
-            return cache.obtener("bici", CADUCIDAD_BICIS, pedir_bicis)
-        except Exception as error:     # sin conexión, tiempo agotado...
-            print("Valenbisi ha fallado:", error)
-            raise HTTPException(status_code=503, detail="Valenbisi no responde ahora mismo")
+            return cache.obtener(f"bici:{ciudad}", CADUCIDAD_BICIS, lambda: pedir_bicis(ciudad))
+        except Exception as error:      # sin conexión, tiempo agotado, respuesta rara...
+            print(f"Bicis de {ciudad} han fallado:", error)
+            raise HTTPException(status_code=503, detail="Las bicis no responden ahora mismo")
 
-    if tipo in PARADAS_FIJAS:
-        return PARADAS_FIJAS[tipo]
+    if tipo in ["bus", "metro"]:
+        return PARADAS_FIJAS.get((ciudad, tipo), [])     # lista vacía si aún no hay datos
 
     raise HTTPException(status_code=404, detail=f"Tipo desconocido: {tipo}")
 
-@app.get("/api/info/{tipo}/{id_parada}")
-def info(tipo: str, id_parada: str):
+
+@app.get("/api/{ciudad}/info/{tipo}/{id_parada}")
+def info(ciudad: str, tipo: str, id_parada: str):
     """Próximas llegadas a una parada de bus o estación de metro, en tiempo real."""
-    if tipo not in ["bus", "metro"]:
-        raise HTTPException(status_code=404, detail=f"Tipo sin tiempo real: {tipo}")
+    if ciudad not in CIUDADES or tipo not in ["bus", "metro"]:
+        raise HTTPException(status_code=404, detail=f"Sin tiempo real para {ciudad} {tipo}")
     try:
-        return cache.obtener(f"{tipo}:{id_parada}", CADUCIDAD_LLEGADAS,
-                             lambda: pedir_llegadas(tipo, id_parada))
+        return cache.obtener(f"{ciudad}:{tipo}:{id_parada}", CADUCIDAD_LLEGADAS,
+                             lambda: pedir_llegadas(ciudad, tipo, id_parada))
     except Exception as error:          # la fuente no contesta, respuesta rara...
-        print(f"Tiempo real de {tipo} {id_parada} ha fallado:", error)
+        print(f"Tiempo real de {ciudad} {tipo} {id_parada} ha fallado:", error)
         raise HTTPException(status_code=503, detail="No hay datos en tiempo real ahora mismo")
 
-def pedir_bicis():
-    cache.turno("valenbisi")
-    return valencia.valenbisi()
+
+# Peticiones a las fuentes
+# Solo cuando el caché no tiene el dato
+
+def pedir_bicis(ciudad):
+    cache.turno(f"bici:{ciudad}")
+    if ciudad == "valencia":
+        return valencia.valenbisi()             # Valenbisi da latitud y longitud
+    if ciudad == "madrid":
+        return con_posicion(madrid.bicimad(), madrid.URL_BICIMAD)
+    return con_posicion(barcelona.bicing(), barcelona.URL_BICING)
 
 
-def pedir_llegadas(tipo, id_parada):
-    if tipo == "bus":
-        cache.turno("emt")
+def con_posicion(estaciones, url_gbfs):
+    """Añade latitud y longitud a cada estación, buscándolas por  id."""
+    posiciones = cache.obtener(f"posiciones:{url_gbfs}", CADUCIDAD_POSICIONES,
+                               lambda: gbfs.posiciones(url_gbfs))
+    resultado = []
+    for e in estaciones:
+        posicion = posiciones.get(str(e["id"]))
+        if posicion is None:                    # estación sin posición conocida: no se puede pintar
+            continue
+        e["latitud"], e["longitud"] = posicion
+        resultado.append(e)
+    return resultado
+
+
+def pedir_llegadas(ciudad, tipo, id_parada):
+    """Pide las llegadas a la función que toca y las pasa por el filtrado."""
+    incidencias = []
+    if ciudad == "valencia" and tipo == "bus":
+        cache.turno("emt-valencia")
         datos = valencia.emt(id_parada)
-        incidencias = []
-    else:
+    elif ciudad == "valencia":
         cache.turno("fgv")
         datos, incidencias = valencia.metro([int(id_parada)])
+    elif ciudad == "madrid" and tipo == "bus":
+        token = cache.obtener("token:emt-madrid", CADUCIDAD_TOKEN, login_emt_madrid)
+        cache.turno("emt-madrid")
+        datos = madrid.emt(int(id_parada), token)
+    elif ciudad == "madrid":
+        cache.turno("crtm")
+        datos = madrid.metro(id_parada)
+    elif tipo == "bus":
+        cache.turno("tmb")
+        datos = barcelona.bus(int(id_parada), barcelona.leer_claves())
+    else:
+        cache.turno("tmb")
+        datos = barcelona.metro(id_parada, barcelona.leer_claves())
 
-    # Algunos trenes vienen sin destino (null)
+    # Algunos trenes vienen sin destino (null).
     for d in datos:
         d["destino"] = d.get("destino") or "Sin destino"
 
     # El mismo filtrado que usa main.py: líneas, destinos y minutos con el mismo formato.
-    tabla = filtrado.llegadas(datos, "Valencia", tipo)
+    tabla = filtrado.llegadas(datos, ciudad.capitalize(), tipo)
+    tabla = tabla.sort_values("minutos")   # las más próximas primero
     return {
         "llegadas": tabla[["linea", "destino", "minutos"]].head(8).to_dict(orient="records"),
-        "incidencias": list(dict.fromkeys(incidencias)),
+        "incidencias": list(dict.fromkeys(incidencias)),   # quita repetidas
     }
+
+
+def login_emt_madrid():
+    """Token de la EMT de Madrid. Si el login falla, error."""
+    cache.turno("emt-madrid")
+    token = madrid.emt_login()
+    if not token:
+        raise RuntimeError("El login de la EMT de Madrid ha fallado.")
+    return token

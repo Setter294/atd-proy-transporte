@@ -1,13 +1,7 @@
-"""Todas las paradas de bus (EMT) y estaciones de metro de Madrid, de los GTFS del CRTM.
-
-En los GTFS del CRTM cada parada tiene un stop_id del tipo "par_<modo>_<código>":
-  - metro (modo 4):  "par_4_12"  -> "4_12", justo el código que usa madrid.metro("4_12")
-  - EMT   (modo 6):  "par_6_72"  -> stop_code 72, el número que usa madrid.emt(72, token)
-Las filas "acc_..." (accesos) y "est_..." (estaciones que agrupan varios modos) se descartan.
-
-Los zip se descargan a mapa/gtfs/ y se reutilizan 7 días; si la descarga falla se usa el que haya.
+"""Todas las paradas de bus (EMT) y estaciones de metro de Madrid
 """
 import io
+import re
 import time
 import zipfile
 from pathlib import Path
@@ -22,10 +16,8 @@ CARPETA_GTFS = Path(__file__).parent / "gtfs"
 GTFS = {
     "metro": ("madrid_metro.zip",
               "https://crtm.maps.arcgis.com/sharing/rest/content/items/5c7f2951962540d69ffe8f640d94c246/data"),
-    "bus": ("madrid_emt.zip",
-            "https://www.arcgis.com/sharing/rest/content/items/357e63c2904f43aeb5d8a267a64346d8/data"),
+    "bus": ("madrid_emt_bus.zip", "https://servicios.emtmadrid.es:8443/gtfs/transitemt.zip"),
 }
-MODO = {"metro": "4", "bus": "6"}
 CADUCIDAD_ZIP = 7 * 24 * 3600           # segundos
 
 
@@ -38,7 +30,7 @@ def zip_gtfs(tipo):
     try:
         respuesta = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=120)
         respuesta.raise_for_status()
-        zipfile.ZipFile(io.BytesIO(respuesta.content))          # comprueba que es un zip de verdad
+        zipfile.ZipFile(io.BytesIO(respuesta.content))
         CARPETA_GTFS.mkdir(exist_ok=True)
         fichero.write_bytes(respuesta.content)
     except Exception as error:
@@ -48,19 +40,29 @@ def zip_gtfs(tipo):
     return fichero
 
 
+def numero_final(texto):
+    encontrado = re.search(r"(\d+)$", str(texto))
+    return int(encontrado.group(1)) if encontrado else None
+
+
 def paradas(tipo):
     """Lista de diccionarios {id, codigo, nombre, latitud, longitud, tipo}."""
     with zipfile.ZipFile(zip_gtfs(tipo)) as z:
         with z.open("stops.txt") as f:
             df = pd.read_csv(f, dtype=str)
 
-    prefijo = f"par_{MODO[tipo]}_"
-    df = df[df["stop_id"].str.startswith(prefijo)].copy()
     if tipo == "metro":
-        df["id"] = df["stop_id"].str[len("par_"):]              # "par_4_12" -> "4_12"
+        df = df[df["stop_id"].str.startswith("par_4_")].copy()
+        df["id"] = df["stop_id"].str[len("par_"):]
     else:
-        df["id"] = df["stop_code"].astype(int)                  # 72, como en PARADAS_EMT
-    df["nombre"] = df["stop_name"].map(filtrado.limpiar_nombre) # "PLAZA DE CASTILLA" -> "Plaza de Castilla"
+        if "location_type" in df.columns:
+            df = df[df["location_type"].fillna("0").isin(["0", ""])].copy()
+        codigos = df["stop_code"].fillna(df["stop_id"]) if "stop_code" in df.columns else df["stop_id"]
+        df["id"] = codigos.map(numero_final)
+        df = df.dropna(subset=["id"])
+        df["id"] = df["id"].astype(int)
+        df["stop_code"] = df["id"].astype(str)
+    df["nombre"] = df["stop_name"].map(filtrado.limpiar_nombre)
     df["latitud"] = df["stop_lat"].astype(float)
     df["longitud"] = df["stop_lon"].astype(float)
     df["codigo"] = df["stop_code"]

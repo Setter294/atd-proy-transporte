@@ -1,8 +1,4 @@
-"""Todas las paradas de bus y estaciones de metro de Barcelona, de la API de TMB (transit).
-
-Usa las mismas claves que Barcelona/barcelona.py (TMB_APP_ID y TMB_APP_KEY del .env).
-Los ids que devuelve son justo los que necesitan barcelona.bus(parada) y barcelona.metro(codigos).
-"""
+"""Todas las paradas de bus y estaciones de metro de Barcelona """
 import requests
 
 from Barcelona import barcelona
@@ -32,11 +28,6 @@ def bus():
 
 
 def metro():
-    """Estaciones de metro, una por estación (no por línea): id = sus códigos unidos, p. ej. "126,326".
-
-    TMB da una fila por estación Y línea (Catalunya sale en la L1 y en la L3). Se agrupan por
-    CODI_GRUP_ESTACIO, que es el mismo para todas las líneas de una misma estación.
-    """
     grupos = {}
     for f in pedir_tmb("transit/linies/metro/estacions"):
         p = f["properties"]

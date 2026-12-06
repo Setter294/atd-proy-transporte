@@ -23,7 +23,8 @@ from mapa import cache
 from mapa import gbfs
 from mapa import paradas_gtfs
 from mapa import paradas_metro
-from mapa import paradas_repo
+from mapa import paradas_barcelona
+from mapa import paradas_madrid
 
 CARPETA = Path(__file__).parent
 CIUDADES = ["valencia", "madrid", "barcelona"]
@@ -43,10 +44,10 @@ app.mount("/static", StaticFiles(directory=CARPETA / "static"), name="static")
 LECTORES = {
     ("valencia", "bus"): lambda: paradas_gtfs.leer_paradas("bus"),
     ("valencia", "metro"): paradas_metro.leer_estaciones,
-    ("madrid", "bus"): lambda: paradas_repo.leer_paradas("madrid", "bus"),
-    ("madrid", "metro"): lambda: paradas_repo.leer_paradas("madrid", "metro"),
-    ("barcelona", "bus"): lambda: paradas_repo.leer_paradas("barcelona", "bus"),
-    ("barcelona", "metro"): lambda: paradas_repo.leer_paradas("barcelona", "metro"),
+    ("madrid", "bus"): paradas_madrid.leer_bus,
+    ("madrid", "metro"): paradas_madrid.leer_metro,
+    ("barcelona", "bus"): paradas_barcelona.leer_bus,
+    ("barcelona", "metro"): paradas_barcelona.leer_metro,
 }
 PARADAS_FIJAS = {}
 for (ciudad, tipo), leer in LECTORES.items():

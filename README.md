@@ -7,7 +7,9 @@ Proyecto de **Adquisición y Transmisión de Datos** (Grado en Ciencia de Datos,
 
 Obtiene datos de bicicletas compartidas, autobuses, metro y meteorología de las tres ciudades. Utiliza `requests` y `BeautifulSoup` para la adquisición, y cadenas, `re`, `datetime` y `pandas` para el filtrado.
 
-Incorpora comunicación cliente-servidor mediante sockets TCP y una aplicación web con FastAPI, Leaflet y OpenStreetMap para visualizar el transporte de Valencia.
+Incorpora comunicación cliente-servidor mediante sockets TCP y una aplicación web con FastAPI, Leaflet y OpenStreetMap que muestra en un mapa el transporte de las tres ciudades en tiempo real.
+
+**Mapa en línea: [mapa.paucs.org](https://mapa.paucs.org)**
 
 ## Flujo
 
@@ -18,9 +20,13 @@ cliente.py -> servidor.py (TCP) -> main.py
                                      -> Tiempo/tiempo.py (consultas de bici)
 cliente.py <- respuesta CSV o error <- servidor.py
 
-Navegador (Leaflet) <-> mapa/api.py (HTTP/JSON)
-                         -> Valencia/valencia.py + filtrado.py
-                         -> GTFS EMT + estaciones FGV
+Navegador (Leaflet) <-> mapa/api.py (HTTP/JSON, con caché)
+                         -> módulos de ciudad + filtrado.py + Tiempo/tiempo.py (tiempo real)
+                         -> listas de paradas con coordenadas:
+                            Valencia: GTFS EMT + estaciones FGV
+                            Madrid: GTFS EMT + GTFS Metro (CRTM)
+                            Barcelona: API de TMB (transit)
+                            Bicis de Madrid y Barcelona: GBFS (station_information)
 ```
 
 También se conserva el menú original de `main.py`, que muestra una tabla y guarda las consultas no vacías en `datos/`.
@@ -47,9 +53,14 @@ La información meteorológica se obtiene de Open-Meteo, sin clave. Las consulta
 | `Tiempo/tiempo.py` | Temperatura y lluvia mediante Open-Meteo. |
 | `servidor.py` | Recibe peticiones TCP y devuelve los datos filtrados en CSV. |
 | `cliente.py` | Envía peticiones al servidor TCP y muestra la respuesta. |
-| `mapa/api.py` | API HTTP y servidor de la página web del mapa. |
+| `mapa/api.py` | API HTTP y servidor de la página web del mapa. Usa los módulos de ciudad, `filtrado.py` y `Tiempo/tiempo.py` sin modificarlos. |
+| `mapa/cache.py` | Caché en memoria compartida por todos los usuarios y límite de 1 petición por segundo a cada fuente. |
+| `mapa/copia.py` | Copia en disco de las listas de paradas, para usarla si una fuente no responde. |
+| `mapa/gbfs.py` | Posiciones de las estaciones de BiciMAD y Bicing (GBFS `station_information`). |
 | `mapa/paradas_gtfs.py` | Lee las paradas de EMT Valencia del fichero GTFS. |
 | `mapa/paradas_metro.py` | Descarga las estaciones de FGV y mantiene una copia local. |
+| `mapa/paradas_madrid.py` | Descarga los GTFS de la EMT de Madrid y del Metro de Madrid (CRTM) y lee sus paradas. |
+| `mapa/paradas_barcelona.py` | Paradas de bus y estaciones de metro de Barcelona desde la API de TMB. |
 | `mapa/static/index.html` | Interfaz del mapa con Leaflet y OpenStreetMap. |
 | `requirements.txt` | Dependencias generales. |
 | `mapa/requirements.txt` | Dependencias de la aplicación web. |
@@ -114,101 +125,49 @@ La respuesta contiene una cabecera `OK: N filas`, información meteorológica si
 
 El cliente muestra la respuesta en la terminal, no guarda automáticamente un fichero CSV.
 
-### 3. Aplicación web: mapa interactivo de Valencia
+### 3. Aplicación web: mapa interactivo
 
-Actualmente el mapa está implementado para Valencia; Madrid y Barcelona están disponibles mediante las consultas de consola y TCP.
+Disponible en **[mapa.paucs.org](https://mapa.paucs.org)** (servido desde una Raspberry Pi mediante Cloudflare Tunnel). Para ejecutarlo en local:
 
-#### Preparación de las paradas de autobús
-
-Descargar el GTFS de EMT Valencia y colocar el ZIP, sin descomprimir, en:
-
-`mapa/gtfs/emt_valencia.zip`
-
-Debe contener `stops.txt` en su raíz. Crear la carpeta `gtfs` si no existe.
-
-Este fichero no está incluido en el repositorio. Sin él, la capa de autobuses estará vacía.
-
-#### Preparación de las estaciones de metro
-
-Las estaciones de metro se descargan de FGV al arrancar. Se guarda una copia en `mapa/cache/metro_estaciones.json` para utilizarla si la descarga falla posteriormente.
-
-Si no hay conexión ni copia previa, la capa de metro estará vacía.
-
-#### Ejecución del mapa
-
-Iniciar el servidor web desde la raíz:
+1. Descargar el [GTFS de EMT Valencia](https://opendata.vlci.valencia.es/en/dataset/google-transit-lines-stops-bus-schedules) y guardarlo, sin descomprimir, como `mapa/gtfs/emt_valencia.zip`. Es el único fichero que hay que descargar a mano; sin él no aparecen los autobuses de Valencia.
+2. Desde la raíz, iniciar el servidor y abrir [http://127.0.0.1:8000](http://127.0.0.1:8000):
 
 ```bash
 python -m uvicorn mapa.api:app --host 127.0.0.1 --port 8000
 ```
 
-Abrir en el navegador:
+El resto de paradas se descargan al arrancar (FGV, GTFS de la EMT y del Metro de Madrid, API de TMB con las claves del `.env`) y se guardan en `mapa/gtfs/` y `mapa/cache/` para usarlas si una fuente no responde. El primer arranque tarda más. No hace falta `servidor.py`.
 
-[http://127.0.0.1:8000](http://127.0.0.1:8000)
+**Qué muestra:** selector de ciudad, tiempo actual y capas de bicis, autobús y metro que se pueden activar y desactivar. Cada estación de bici muestra sus bicis libres (verde: 5 o más, naranja: 1 a 4, rojo: ninguna) y, al tocarla, los anclajes y un aviso si llueve. Al tocar una parada de autobús o metro aparecen las próximas llegadas.
 
-No es necesario iniciar `servidor.py` para utilizar el mapa: la API HTTP consulta directamente los módulos de Valencia.
-
-#### Funcionalidades del mapa
-
-El mapa permite activar y desactivar tres capas:
-
-- **Valenbisi:** bicicletas y anclajes libres.
-  - Verde: 5 o más bicicletas.
-  - Naranja: de 1 a 4 bicicletas.
-  - Rojo: ninguna bicicleta.
-  - Los datos se consultan al cargar la página; para actualizarlos, recargarla.
-
-- **EMT:** paradas de autobús, líneas, destinos y minutos de espera al abrir un marcador.
-
-- **Metrovalencia:** estaciones, próximas llegadas e incidencias al abrir un marcador.
-
-La página requiere conexión a Internet para las fuentes de datos, Leaflet y el fondo de OpenStreetMap.
-
-#### Rutas de la API HTTP
+**Cómo obtiene los datos:** usa los módulos de cada ciudad, `filtrado.py` y `Tiempo/tiempo.py` sin modificarlos. Para no saturar las fuentes, guarda las respuestas un tiempo y las comparte entre usuarios (bicis 60 s, llegadas 30 s, tiempo 10 min) y envía como mucho una petición por segundo a cada fuente.
 
 | Ruta GET | Descripción |
 |---|---|
-| `/` | Página web del mapa. |
-| `/api/paradas/bici` | Estaciones de Valenbisi con disponibilidad. |
-| `/api/paradas/bus` | Paradas de EMT cargadas desde GTFS. |
-| `/api/paradas/metro` | Estaciones de Metrovalencia. |
-| `/api/info/bus/{id_parada}` | Próximas llegadas de autobús. |
-| `/api/info/metro/{id_parada}` | Próximas llegadas e incidencias de metro. |
-| `/docs` | Documentación interactiva automática de FastAPI. |
+| `/api/{ciudad}/paradas/{tipo}` | Paradas con coordenadas (`tipo`: `bici`, `bus` o `metro`). |
+| `/api/{ciudad}/info/{tipo}/{id}` | Próximas llegadas de autobús o metro. |
+| `/api/{ciudad}/tiempo` | Temperatura y si llueve. |
+| `/docs` | Documentación automática de FastAPI. |
+
+`{ciudad}` es `valencia`, `madrid` o `barcelona`. Ejemplos: `/api/valencia/info/bus/1750`, `/api/madrid/info/metro/4_12`.
 
 ### 4. Ejecución desde Jupyter Notebook
 
-Crear un notebook en la raíz del proyecto e instalar las dependencias en celdas:
+En un notebook en la raíz del proyecto:
 
 ```python
-%pip install -r requirements.txt
-%pip install -r mapa/requirements.txt
-```
-
-Para realizar una consulta directa:
-
-```python
+%pip install -r requirements.txt -r mapa/requirements.txt
 %run main.py Barcelona bici
 ```
 
-Para abrir el mapa:
-
-```python
-import sys
-!{sys.executable} -m uvicorn mapa.api:app --host 127.0.0.1 --port 8000
-```
-
-Mientras la celda permanece en ejecución, abrir `http://127.0.0.1:8000` en el navegador.
-
-Para detener el servidor, interrumpir el kernel. En una terminal se puede detener con `Ctrl+C`.
+Para el mapa, ejecutar `!{sys.executable} -m uvicorn mapa.api:app --port 8000` (tras `import sys`) y abrir `http://127.0.0.1:8000`; se detiene interrumpiendo el kernel.
 
 ## Posibles problemas
 
 | Problema | Qué comprobar |
 |---|---|
 | No se encuentra un módulo | Instalar los dos ficheros de dependencias y ejecutar desde la raíz. |
-| El cliente TCP no conecta | Comprobar que `servidor.py` está ejecutándose en el puerto 10000. |
-| El navegador no abre el mapa | Comprobar que Uvicorn está ejecutándose en el puerto 8000. |
-| No aparecen paradas de autobús | Comprobar `mapa/gtfs/emt_valencia.zip` y reiniciar Uvicorn. |
-| No aparecen estaciones de metro | Revisar la conexión a FGV y la existencia de la copia local. |
-| No hay datos en tiempo real | Revisar la conexión, la disponibilidad de la API externa y las credenciales cuando sean necesarias. |
+| El cliente TCP no conecta | Que `servidor.py` esté ejecutándose en el puerto 10000. |
+| No aparecen los autobuses de Valencia | Que exista `mapa/gtfs/emt_valencia.zip`; reiniciar Uvicorn. |
+| No aparecen paradas de Barcelona | `TMB_APP_ID` y `TMB_APP_KEY` en el `.env`. |
+| Una capa indica "no responde" | La fuente no ha contestado; volver a seleccionar la ciudad pasado un momento. |

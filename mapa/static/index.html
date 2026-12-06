@@ -3,173 +3,339 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Mapa de transporte</title>
+  <title>Transporte en tiempo real</title>
 
-  <!-- Leaflet: la librería que dibuja el mapa (su CSS y su JS) -->
+  <!-- Leaflet (mapa) y MarkerCluster (agrupar marcadores cercanos) -->
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-
-  <!-- MarkerCluster: agrupa los marcadores cercanos cuando hay poco zoom -->
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
   <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+
+  <!-- Atkinson Hyperlegible: tipografía pensada para leerse de un vistazo, como la señalética -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap">
+
   <style>
-    html, body { margin: 0; height: 100%; }
-    #mapa { height: 100%; }
-    /* Círculo de un grupo de marcadores: el color de fondo se pone desde JavaScript */
-    .grupo div {
-      width: 34px; height: 34px; border-radius: 50%; border: 2px solid white;
-      display: flex; align-items: center; justify-content: center;
-      color: white; font: bold 12px sans-serif; box-shadow: 0 0 4px rgba(0,0,0,.4);
+    /* ---------- Colores: uno por tipo de transporte, y la escala de las bicis ---------- */
+    :root {
+      --asfalto: #1e2a33;        /* texto y ciudad activa */
+      --gris: #5b6b77;           /* texto secundario */
+      --borde: #d7dee3;
+      --panel: #ffffff;
+      --bus: #7b3fa0;
+      --metro: #1f4e9c;
+      --bici-muchas: #2e9e5b;
+      --bici-pocas: #e39a2d;
+      --bici-ninguna: #d64545;
+      --aviso: #fff4e0;
+      --letra: "Atkinson Hyperlegible", system-ui, sans-serif;
     }
-    /* Botones para cambiar de ciudad, arriba en el centro, por encima del mapa */
-    #ciudades {
-      position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 1000;
-      display: flex; gap: 4px; background: white; padding: 4px; border-radius: 8px;
-      box-shadow: 0 1px 5px rgba(0,0,0,.4);
+    html, body { margin: 0; height: 100%; font-family: var(--letra); color: var(--asfalto); }
+    #mapa { height: 100%; background: #eef1f3; }
+
+    /* ---------- Cartel superior: título + selector de ciudad ---------- */
+    #cartel {
+      position: absolute; top: 12px; left: 12px; z-index: 1000;
+      background: var(--panel); border-radius: 22px;
+      padding: 8px 8px 8px 18px; box-shadow: 0 4px 18px rgba(30, 42, 51, .16);
+      display: flex; align-items: center; gap: 14px;
     }
+    #cartel h1 { margin: 0; font-size: 17px; line-height: 1.2; font-weight: 700; }
+    #cartel h1 small { display: block; font-size: 12px; font-weight: 400; color: var(--gris); }
+    #ciudades { display: flex; gap: 2px; background: #eef1f4; border-radius: 999px; padding: 4px; }
     #ciudades button {
-      border: none; background: none; padding: 6px 12px; border-radius: 6px;
-      font: 14px sans-serif; cursor: pointer;
+      font: 700 15px var(--letra); color: var(--gris); background: transparent;
+      border: none; border-radius: 999px; padding: 8px 16px; cursor: pointer;
+      transition: background .2s, color .2s;
     }
-    #ciudades button.activa { background: #1f4e9c; color: white; }
+    #ciudades button:hover { color: var(--asfalto); }
+    #ciudades button[aria-pressed="true"] { background: var(--asfalto); color: #fff; }
+
+    /* ---------- Fichas de capas (encender/apagar), arriba a la derecha ---------- */
+    #capas {
+      position: absolute; top: 12px; right: 12px; z-index: 1000;
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .ficha {
+      display: flex; align-items: center; gap: 10px; min-width: 150px;
+      font: 700 15px var(--letra); color: var(--asfalto); text-align: left;
+      background: var(--panel); border: none; border-radius: 999px;
+      padding: 5px 16px 5px 5px; cursor: pointer; box-shadow: 0 4px 14px rgba(30, 42, 51, .14);
+      transition: opacity .2s;
+    }
+    .ficha .icono { width: 32px; height: 32px; border-radius: 50%; color: #fff; display: grid; place-items: center; }
+    .ficha .icono svg { width: 20px; height: 20px; }
+    .ficha .cuenta { margin-left: auto; font-weight: 400; color: var(--gris); font-size: 13px; }
+    .ficha[aria-pressed="false"] { opacity: .5; }
+    .ficha[aria-pressed="false"] .icono { background: var(--gris) !important; }
+    .ficha.error .cuenta { color: var(--bici-ninguna); }
+
+    /* Escala de colores de las bicis, debajo de las fichas */
+    #leyenda {
+      background: var(--panel); border-radius: 18px;
+      padding: 10px 16px; font-size: 13px; color: var(--gris); line-height: 1.7;
+      box-shadow: 0 4px 14px rgba(30, 42, 51, .14);
+    }
+    #leyenda span { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
+
+    .leaflet-bar { border: none !important; border-radius: 999px !important; overflow: hidden; box-shadow: 0 4px 14px rgba(30, 42, 51, .14) !important; }
+    .leaflet-bar a { border-bottom-color: #eef1f4 !important; }
+    button:focus-visible { outline: 3px solid #2b7de9; outline-offset: 2px; }
+
+    /* ---------- Marcadores ---------- */
+    .marca { background: none; border: none; }
+    .marca div {
+      width: 100%; height: 100%; box-sizing: border-box; display: grid; place-items: center;
+      color: #fff; border: 2px solid #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .35);
+      font: 700 12px var(--letra);
+    }
+    .marca svg { width: 62%; height: 62%; }
+    .marca div { border-radius: 50%; }                   /* todos redondos: el color y el icono los distinguen */
+    .marca-metro div { border-width: 3px; }              /* el metro, con un aro más grueso */
+    .grupo div { font-size: 13px; gap: 2px; grid-auto-flow: column; border-radius: 999px; }
+    .grupo svg { width: 15px; height: 15px; }
+
+    /* ---------- Popups: como un panel de llegadas ---------- */
+    .leaflet-popup-content-wrapper { border-radius: 18px; padding: 0; overflow: hidden; }
+    .leaflet-popup-content { margin: 0; width: 270px !important; font-family: var(--letra); }
+    .leaflet-container a.leaflet-popup-close-button { color: #fff; font-size: 20px; top: 4px; right: 4px; }
+    .cabecera { display: flex; gap: 10px; align-items: center; padding: 10px 30px 10px 12px; color: #fff; }
+    .cabecera svg { width: 22px; height: 22px; flex: none; }
+    .cabecera b { font-size: 15px; line-height: 1.25; display: block; }
+    .cabecera small { opacity: .85; font-size: 12px; }
+    .cuerpo { padding: 6px 12px 10px; font-size: 14px; }
+    .llegada { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; padding: 5px 0; border-bottom: 1px solid #eef1f3; }
+    .llegada:last-child { border-bottom: none; }
+    .linea { font-weight: 700; font-size: 12px; color: #fff; border-radius: 999px; padding: 2px 8px; min-width: 22px; text-align: center; }
+    .destino { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .minutos { font-weight: 700; white-space: nowrap; }
+    .nota { color: var(--gris); padding: 6px 0; }
+    .incidencia { background: var(--aviso); border-radius: 12px; padding: 6px 8px; margin-top: 8px; font-size: 12px; }
+    .bicis-grande { display: flex; gap: 18px; padding: 6px 0 2px; }
+    .bicis-grande b { font-size: 26px; display: block; line-height: 1; }
+
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+    /* ---------- Móvil: cartel arriba a todo lo ancho, fichas abajo en fila ---------- */
+    @media (max-width: 640px) {
+      #cartel { left: 8px; right: 8px; top: 8px; flex-wrap: wrap; gap: 8px; }
+      #ciudades { flex: 1; }
+      #ciudades button { flex: 1; padding: 8px 6px; }
+      #capas { top: auto; bottom: 20px; left: 8px; right: 8px; flex-direction: row; flex-wrap: wrap; }
+      .ficha { min-width: 0; flex: 1; padding-right: 8px; }
+      .ficha .cuenta { display: none; }
+      #leyenda { display: none; }
+      .leaflet-control-zoom { display: none; }     /* en el móvil se hace zoom con los dedos */
+    }
   </style>
 </head>
 <body>
   <div id="mapa"></div>
-  <div id="ciudades">
-    <button data-ciudad="valencia">Valencia</button>
-    <button data-ciudad="madrid">Madrid</button>
-    <button data-ciudad="barcelona">Barcelona</button>
+
+  <div id="cartel">
+    <h1>Transporte en tiempo real<small>Toca una parada para ver sus llegadas</small></h1>
+    <nav id="ciudades" aria-label="Ciudad">
+      <button data-ciudad="valencia">Valencia</button>
+      <button data-ciudad="madrid">Madrid</button>
+      <button data-ciudad="barcelona">Barcelona</button>
+    </nav>
+  </div>
+
+  <div id="capas">
+    <button class="ficha" data-tipo="bici" aria-pressed="true">
+      <span class="icono" style="background: var(--bici-muchas)"></span>Bicis<span class="cuenta"></span>
+    </button>
+    <button class="ficha" data-tipo="bus" aria-pressed="true">
+      <span class="icono" style="background: var(--bus)"></span>Bus<span class="cuenta"></span>
+    </button>
+    <button class="ficha" data-tipo="metro" aria-pressed="true">
+      <span class="icono" style="background: var(--metro)"></span>Metro<span class="cuenta"></span>
+    </button>
+    <div id="leyenda">
+      <div><span style="background: var(--bici-muchas)"></span>5 bicis o más</div>
+      <div><span style="background: var(--bici-pocas)"></span>De 1 a 4 bicis</div>
+      <div><span style="background: var(--bici-ninguna)"></span>Sin bicis</div>
+    </div>
   </div>
 
   <script>
-    // 1. Crear el mapa (el centro se pone al elegir ciudad, al final del fichero).
-    //    preferCanvas: dibuja los círculos en un solo lienzo -> mucho más rápido con 1000+ paradas.
-    const mapa = L.map("mapa", { preferCanvas: true });
+    // ================================================================ 1. Iconos (SVG propios)
+    // Dibujos sencillos con líneas; "currentColor" hace que tomen el color del texto (blanco).
+    const ICONOS = {
+      bici: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+               <circle cx="6" cy="16" r="3.5"/><circle cx="18" cy="16" r="3.5"/>
+               <path d="M6 16l4-7h5l3 7M10 9l3 7H6M13 6h3"/></svg>`,
+      bus: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="5" y="3" width="14" height="15" rx="3"/><path d="M5 11h14M8 18v3M16 18v3"/>
+              <circle cx="8.5" cy="14.5" r=".6"/><circle cx="15.5" cy="14.5" r=".6"/></svg>`,
+      metro: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="6" y="3" width="12" height="14" rx="4"/><path d="M6 10h12M9 17l-2 4M15 17l2 4"/>
+                <circle cx="9.5" cy="13.5" r=".6"/><circle cx="14.5" cy="13.5" r=".6"/></svg>`,
+    };
+    const COLOR_TIPO = { bus: "var(--bus)", metro: "var(--metro)" };
 
-    // 2. Fondo de OpenStreetMap.
+    // Poner los iconos en las fichas de capas.
+    for (const ficha of document.querySelectorAll(".ficha")) {
+      ficha.querySelector(".icono").innerHTML = ICONOS[ficha.dataset.tipo];
+    }
+
+    // Los nombres vienen de las APIs: se "escapan" para que un nombre con < o & no rompa el HTML.
+    function texto(valor) {
+      const div = document.createElement("div");
+      div.textContent = valor ?? "";
+      return div.innerHTML;
+    }
+
+    // ================================================================ 2. Mapa y fondo
+    const mapa = L.map("mapa", { zoomControl: false });
+    L.control.zoom({ position: "bottomright" }).addTo(mapa);
+
+    // Fondo de OpenStreetMap (sin clave). Se suaviza con CSS (ver .leaflet-tile-pane) para que destaquen los marcadores.
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 19,
-      attribution: "&copy; OpenStreetMap",
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
     }).addTo(mapa);
 
-    // 3. Iconos de los grupos (cuando varios marcadores cercanos se juntan en uno).
-    //    Bicis: suma de bicis libres, con color según la media por estación.
+    // ================================================================ 3. Marcadores e iconos de grupo
+    function colorBicis(bicis) {
+      if (bicis === 0) return "var(--bici-ninguna)";
+      if (bicis < 5) return "var(--bici-pocas)";
+      return "var(--bici-muchas)";
+    }
+
+    // Icono de un marcador suelto. La bici enseña su número de bicis; bus y metro, su dibujo.
+    function icono(tipo, p) {
+      if (tipo === "bici") {
+        return L.divIcon({ className: "marca marca-bici", iconSize: [28, 28],
+                           html: `<div style="background:${colorBicis(p.bicis)}">${p.bicis}</div>` });
+      }
+      const tam = tipo === "metro" ? 30 : 24;
+      return L.divIcon({ className: `marca marca-${tipo}`, iconSize: [tam, tam],
+                         html: `<div style="background:${COLOR_TIPO[tipo]}">${ICONOS[tipo]}</div>` });
+    }
+
+    // Icono de un grupo de marcadores. Bicis: total de bicis libres; bus y metro: cuántas paradas.
     function iconoGrupoBicis(grupo) {
       const estaciones = grupo.getAllChildMarkers();
       let total = 0;
       for (const m of estaciones) total += m.options.bicis;
       const media = total / estaciones.length;
       const color = colorBicis(media === 0 ? 0 : Math.round(media));
-      return L.divIcon({ className: "grupo", iconSize: [34, 34],
+      return L.divIcon({ className: "marca marca-bici grupo", iconSize: [40, 40],
                          html: `<div style="background:${color}">${total}</div>` });
     }
 
-    //    Bus: cuántas paradas hay en el grupo.
-    function iconoGrupoBus(grupo) {
-      return L.divIcon({ className: "grupo", iconSize: [34, 34],
-                         html: `<div style="background:#7b3fa0">${grupo.getChildCount()}</div>` });
+    function iconoGrupo(tipo) {
+      return grupo => L.divIcon({ className: `marca marca-${tipo} grupo`, iconSize: [44, 34],
+        html: `<div style="background:${COLOR_TIPO[tipo]}">${ICONOS[tipo]}${grupo.getChildCount()}</div>` });
     }
 
-    //    Metro: cuántas estaciones hay en el grupo.
-    function iconoGrupoMetro(grupo) {
-      return L.divIcon({ className: "grupo", iconSize: [34, 34],
-                         html: `<div style="background:#1f4e9c">${grupo.getChildCount()}</div>` });
-    }
-
-    // Una "capa" por tipo. Las tres agrupan sus marcadores cercanos hasta el zoom 16.
-    function capaAgrupada(icono, radio) {
-      return L.markerClusterGroup({ iconCreateFunction: icono, disableClusteringAtZoom: 16,
-                                    maxClusterRadius: radio, showCoverageOnHover: false }).addTo(mapa);
+    // Una capa por tipo. Las tres agrupan sus marcadores cercanos hasta el zoom 16.
+    function capaAgrupada(iconoDelGrupo, radio) {
+      return L.markerClusterGroup({ iconCreateFunction: iconoDelGrupo, disableClusteringAtZoom: 16,
+                                    maxClusterRadius: radio, showCoverageOnHover: false,
+                                    chunkedLoading: true }).addTo(mapa);
     }
     const capas = {
       bici: capaAgrupada(iconoGrupoBicis, 50),
-      bus: capaAgrupada(iconoGrupoBus, 60),
-      metro: capaAgrupada(iconoGrupoMetro, 40),
+      bus: capaAgrupada(iconoGrupo("bus"), 60),
+      metro: capaAgrupada(iconoGrupo("metro"), 40),
     };
-    // El cuadro de arriba a la derecha con las casillas para encender/apagar cada capa.
-    L.control.layers(null, {
-      "Bicis": capas.bici,
-      "Bus": capas.bus,
-      "Metro": capas.metro,
-    }).addTo(mapa);
 
-    // 4. Cómo se ve cada tipo.
-    function colorBicis(bicis) {
-      if (bicis === 0) return "red";
-      if (bicis < 5) return "orange";
-      return "green";
+    // ================================================================ 4. Popups
+    function cabecera(tipo, p, color) {
+      const detalle = tipo === "bici" ? "Estación de bici" : tipo === "bus" ? `Parada ${texto(p.codigo)}` : `Estación ${texto(p.codigo)}`;
+      return `<div class="cabecera" style="background:${color}">${ICONOS[tipo]}
+                <div><b>${texto(p.nombre)}</b><small>${detalle}</small></div></div>`;
     }
 
-    function estilo(tipo, p) {
-      // "bicis" no es una opción de Leaflet: la guardamos para sumarla en iconoGrupoBicis.
-      if (tipo === "bici") return { radius: 7, color: colorBicis(p.bicis), fillOpacity: 0.8, bicis: p.bicis };
-      if (tipo === "bus") return { radius: 5, color: "#7b3fa0", fillOpacity: 0.6 };
-      return { radius: 8, color: "#1f4e9c", fillOpacity: 0.9 };   
+    function popupBici(p) {
+      return cabecera("bici", p, colorBicis(p.bicis)) +
+        `<div class="cuerpo"><div class="bicis-grande">
+           <div><b>${p.bicis}</b>bicis libres</div><div><b>${p.anclajes_libres}</b>anclajes libres</div>
+         </div></div>`;
     }
 
-    function textoPopup(tipo, p) {
-      if (tipo === "bici") {
-        return `<b>${p.nombre}</b><br>${p.bicis} bicis · ${p.anclajes_libres} anclajes libres`;
+    function popupLlegadas(tipo, p, datos) {
+      let html = cabecera(tipo, p, COLOR_TIPO[tipo]) + `<div class="cuerpo">`;
+      if (datos === null) {
+        html += `<div class="nota">Buscando llegadas…</div>`;
+      } else if (datos === "error") {
+        html += `<div class="nota">Esta fuente no responde ahora. Vuelve a tocar la parada en un momento.</div>`;
+      } else {
+        if (datos.llegadas.length === 0) html += `<div class="nota">No hay llegadas previstas ahora mismo.</div>`;
+        for (const l of datos.llegadas) {
+          const cuando = l.minutos === 0 ? "Llegando" : `${l.minutos} min`;
+          html += `<div class="llegada"><span class="linea" style="background:${COLOR_TIPO[tipo]}">${texto(l.linea)}</span>
+                   <span class="destino">${texto(l.destino)}</span><span class="minutos">${cuando}</span></div>`;
+        }
+        for (const aviso of datos.incidencias) html += `<div class="incidencia">${texto(aviso)}</div>`;
       }
-      return `<b>${p.nombre}</b><br>${tipo === "bus" ? "Parada" : "Estación"} ${p.codigo}<br><i>Cargando llegadas...</i>`;
+      return html + `</div>`;
     }
 
-    // 4b. Texto del popup cuando ya han llegado los datos en tiempo real.
-    function textoLlegadas(tipo, p, datos) {
-      let html = `<b>${p.nombre}</b><br>${tipo === "bus" ? "Parada" : "Estación"} ${p.codigo}<br>`;
-      if (datos.llegadas.length === 0) {
-        html += "No hay llegadas previstas ahora mismo";
-      }
-      for (const l of datos.llegadas) {
-        const cuando = l.minutos === 0 ? "llegando" : `${l.minutos} min`;
-        html += `<br><b>${l.linea}</b> → ${l.destino}: ${cuando}`;
-      }
-      for (const texto of datos.incidencias) {
-        html += `<br><small>⚠ ${texto}</small>`;
-      }
-      return html;
-    }
-
-    // 4c. Al abrir el popup de una parada de bus o metro, pedir sus llegadas al servidor.
+    // Al abrir el popup de una parada de bus o metro, pedir sus llegadas al servidor.
     function pedirLlegadas(marcador, ciudad, tipo, p) {
-      fetch(`/api/${ciudad}/info/${tipo}/${p.id}`)
+      marcador.setPopupContent(popupLlegadas(tipo, p, null));
+      fetch(`/api/${ciudad}/info/${tipo}/${encodeURIComponent(p.id)}`)
         .then(respuesta => {
           if (!respuesta.ok) throw new Error(respuesta.status);
           return respuesta.json();
         })
-        .then(datos => marcador.setPopupContent(textoLlegadas(tipo, p, datos)))
-        .catch(() => marcador.setPopupContent(
-          `<b>${p.nombre}</b><br>No hay datos en tiempo real ahora mismo`));
+        .then(datos => marcador.setPopupContent(popupLlegadas(tipo, p, datos)))
+        .catch(() => marcador.setPopupContent(popupLlegadas(tipo, p, "error")));
     }
 
-    // 5. Pedir las paradas de un tipo de una ciudad al servidor y pintarlas en su capa.
+    // ================================================================ 5. Cargar las paradas de una ciudad
+    function ficha(tipo) { return document.querySelector(`.ficha[data-tipo="${tipo}"]`); }
+
     function cargar(ciudad, tipo) {
+      const cuenta = ficha(tipo).querySelector(".cuenta");
+      ficha(tipo).classList.remove("error");
+      cuenta.textContent = "cargando…";
+
       fetch(`/api/${ciudad}/paradas/${tipo}`)
         .then(respuesta => {
-          if (!respuesta.ok) throw new Error(`${tipo}: el servidor ha respondido ${respuesta.status}`);
+          if (!respuesta.ok) throw new Error(respuesta.status);
           return respuesta.json();
         })
         .then(paradas => {
           // Si mientras llegaban los datos se ha cambiado de ciudad, no se pintan.
           if (ciudad !== ciudadActual) return;
+          const marcadores = [];
           for (const p of paradas) {
-            const marcador = L.circleMarker([p.latitud, p.longitud], estilo(tipo, p))
-              .bindPopup(textoPopup(tipo, p))
-              .addTo(capas[tipo]);
-            if (tipo !== "bici") {
-              // Cada vez que se abre el popup, "Cargando..." y se piden los datos al momento.
-              marcador.on("popupopen", () => {
-                marcador.setPopupContent(textoPopup(tipo, p));
-                pedirLlegadas(marcador, ciudad, tipo, p);
-              });
+            // "bicis" no es una opción de Leaflet: se guarda para sumarla en iconoGrupoBicis.
+            const marcador = L.marker([p.latitud, p.longitud], { icon: icono(tipo, p), bicis: p.bicis, title: p.nombre });
+            if (tipo === "bici") {
+              marcador.bindPopup(popupBici(p));
+            } else {
+              marcador.bindPopup(popupLlegadas(tipo, p, null));
+              marcador.on("popupopen", () => pedirLlegadas(marcador, ciudad, tipo, p));
             }
+            marcadores.push(marcador);
           }
+          capas[tipo].addLayers(marcadores);          // todos de golpe: mucho más rápido
+          cuenta.textContent = paradas.length.toLocaleString("es-ES");
         })
-        .catch(error => alert("No se han podido cargar las paradas. " + error.message));
+        .catch(() => {
+          if (ciudad !== ciudadActual) return;
+          ficha(tipo).classList.add("error");
+          cuenta.textContent = "no responde";
+        });
     }
 
-    // 6. Cambiar de ciudad: vaciar las capas, mover el mapa y pedir las paradas de la nueva.
+    // ================================================================ 6. Encender y apagar capas
+    for (const boton of document.querySelectorAll(".ficha")) {
+      boton.addEventListener("click", () => {
+        const capa = capas[boton.dataset.tipo];
+        const encendida = mapa.hasLayer(capa);
+        if (encendida) mapa.removeLayer(capa); else mapa.addLayer(capa);
+        boton.setAttribute("aria-pressed", String(!encendida));
+      });
+    }
+
+    // ================================================================ 7. Cambiar de ciudad
     const CENTROS = {
       valencia: [39.4699, -0.3763],
       madrid: [40.4168, -3.7038],
@@ -181,12 +347,11 @@
       ciudadActual = ciudad;
       for (const capa of Object.values(capas)) capa.clearLayers();
       mapa.setView(CENTROS[ciudad], 13);
-      // Marcar el botón de la ciudad elegida.
       for (const boton of document.querySelectorAll("#ciudades button")) {
-        boton.classList.toggle("activa", boton.dataset.ciudad === ciudad);
+        boton.setAttribute("aria-pressed", String(boton.dataset.ciudad === ciudad));
       }
-      cargar(ciudad, "bus");
       cargar(ciudad, "metro");
+      cargar(ciudad, "bus");
       cargar(ciudad, "bici");
     }
 

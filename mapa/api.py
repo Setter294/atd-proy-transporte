@@ -11,7 +11,7 @@ from Valencia import valencia
 from Tiempo import tiempo
 from mapa import cache
 from mapa import gbfs
-from mapa import paradas_gtfs
+from mapa import paradas_valencia
 from mapa import paradas_metro
 from mapa import paradas_barcelona
 from mapa import paradas_madrid
@@ -33,7 +33,7 @@ app.mount("/static", StaticFiles(directory=CARPETA / "static"), name="static")
 # bus y metro
 # Clave: (ciudad, tipo).
 LECTORES = {
-    ("valencia", "bus"): lambda: paradas_gtfs.leer_paradas("bus"),
+    ("valencia", "bus"): lambda: paradas_valencia.leer_paradas("bus"),
     ("valencia", "metro"): paradas_metro.leer_estaciones,
     ("madrid", "bus"): paradas_madrid.leer_bus,
     ("madrid", "metro"): paradas_madrid.leer_metro,

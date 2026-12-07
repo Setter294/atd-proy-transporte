@@ -9,6 +9,7 @@ from Barcelona import barcelona
 from Madrid import madrid
 from Valencia import valencia
 from Tiempo import tiempo
+from mapa import renfe
 from mapa import cache
 from mapa import gbfs
 from mapa import paradas_valencia
@@ -25,6 +26,8 @@ CADUCIDAD_LLEGADAS = 30                 # segundos
 CADUCIDAD_POSICIONES = 24 * 3600        # 1 día
 CADUCIDAD_TOKEN = 23 * 3600             # 24h
 CADUCIDAD_TIEMPO = 10 * 60              # 10min
+CADUCIDAD_TRENES = 15                   # 15s
+CADUCIDAD_RECORRIDOS = 24 * 3600        # 1 día
 
 app = FastAPI(title="Mapa de transporte")
 app.mount("/static", StaticFiles(directory=CARPETA / "static"), name="static")
@@ -85,6 +88,15 @@ def tiempo_ciudad(ciudad: str):
     except Exception as error:
         print(f"Tiempo de {ciudad} ha fallado:", error)
         raise HTTPException(status_code=503, detail="No hay datos del tiempo ahora mismo")
+
+@app.get("/api/renfe/trenes")
+def trenes_renfe():
+    """Trenes de Renfe que unen Valencia, Madrid y Barcelona, con su posición, retraso y paradas."""
+    try:
+        return cache.obtener("renfe:trenes", CADUCIDAD_TRENES, pedir_trenes)
+    except Exception as error:
+        print("Trenes de Renfe han fallado:", error)
+        raise HTTPException(status_code=503, detail="Los trenes de Renfe no responden ahora mismo")
 
 @app.get("/api/{ciudad}/info/{tipo}/{id_parada}")
 def info(ciudad: str, tipo: str, id_parada: str):
@@ -176,3 +188,9 @@ def pedir_tiempo(ciudad):
     if datos is None:
         raise RuntimeError("Open-Meteo no responde")
     return datos
+
+
+def pedir_trenes():
+    recorridos = cache.obtener("renfe:recorridos", CADUCIDAD_RECORRIDOS, renfe.leer_recorridos)
+    cache.turno("renfe")
+    return renfe.trenes(recorridos)

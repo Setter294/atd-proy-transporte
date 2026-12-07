@@ -29,6 +29,7 @@
       --bici-pocas: #e39a2d;
       --bici-ninguna: #d64545;
       --aviso: #fff4e0;
+      --renfe: #8a1538;          /* color de los trenes */
       --letra: "Atkinson Hyperlegible", system-ui, sans-serif;
     }
     html, body { margin: 0; height: 100%; font-family: var(--letra); color: var(--asfalto); }
@@ -124,6 +125,33 @@
     .clima svg { width: 22px; height: 22px; flex: none; }
     .clima.lluvia { background: #e3f0fb; color: #174f80; }
 
+    /* ---------- Renfe ---------- */
+    [hidden] { display: none !important; }       /* para poder esconder #capas aunque tenga display: flex */
+    #ciudades button[data-ciudad="renfe"][aria-pressed="true"] { background: var(--renfe); }
+    .marca-tren div { border-width: 3px; }
+    #renfe-info {
+      position: absolute; top: 12px; right: 12px; z-index: 1000; max-width: 250px;
+      background: var(--panel); border-radius: 18px; padding: 12px 16px;
+      font-size: 13px; color: var(--gris); line-height: 1.5; box-shadow: 0 4px 14px rgba(30, 42, 51, .14);
+    }
+    #renfe-info b { display: block; font-size: 15px; color: var(--asfalto); }
+    #cuenta-trenes { margin-top: 6px; font-weight: 700; color: var(--asfalto); }
+    .estado-tren { font-weight: 700; padding: 4px 0 8px; color: var(--bici-muchas); }
+    .estado-tren.tarde { color: var(--bici-ninguna); }
+    .estado-tren.sin-datos { color: var(--gris); }
+    .paradas-tren { max-height: 240px; overflow-y: auto; }
+    .parada-tren { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; border-bottom: 1px solid #eef1f3; }
+    .parada-tren:last-child { border-bottom: none; }
+    .parada-tren.ciudad { font-weight: 700; }
+    .parada-tren.actual { font-weight: 700; color: var(--renfe); }
+    /* Estaciones de las tres ciudades: aro granate con el centro blanco y su nombre siempre visible */
+    .marca-estacion div { background: #fff; border: 4px solid var(--renfe); }
+    .leaflet-tooltip.etiqueta-estacion {
+      font: 700 13px var(--letra); color: var(--renfe); background: #fff;
+      border: none; border-radius: 999px; padding: 3px 10px; box-shadow: 0 2px 8px rgba(30, 42, 51, .2);
+    }
+    .leaflet-tooltip.etiqueta-estacion::before { display: none; }      /* sin el piquito */
+
     @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 
     /* ---------- Móvil: cartel arriba a todo lo ancho, fichas abajo en fila ---------- */
@@ -137,6 +165,7 @@
       #leyenda { display: none; }
       #tiempo { order: 3; }
       .leaflet-control-zoom { display: none; }     /* en el móvil se hace zoom con los dedos */
+      #renfe-info { top: auto; bottom: 20px; left: 8px; right: 8px; max-width: none; }
     }
   </style>
 </head>
@@ -150,6 +179,7 @@
       <button data-ciudad="valencia">Valencia</button>
       <button data-ciudad="madrid">Madrid</button>
       <button data-ciudad="barcelona">Barcelona</button>
+      <button data-ciudad="renfe">Renfe</button>
     </nav>
   </div>
 
@@ -170,6 +200,12 @@
     </div>
   </div>
 
+  <div id="renfe-info" hidden>
+    <b>Trenes de Renfe</b>
+    AVE y Larga Distancia que unen Valencia, Madrid y Barcelona. Toca un tren para ver sus paradas.
+    <div id="cuenta-trenes" aria-live="polite"></div>
+  </div>
+
   <script>
     // ================================================================ 1. Iconos (SVG propios)
     // Dibujos sencillos con líneas; "currentColor" hace que tomen el color del texto (blanco).
@@ -183,6 +219,9 @@
       metro: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <rect x="6" y="3" width="12" height="14" rx="4"/><path d="M6 10h12M9 17l-2 4M15 17l2 4"/>
                 <circle cx="9.5" cy="13.5" r=".6"/><circle cx="14.5" cy="13.5" r=".6"/></svg>`,
+      tren: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+               <path d="M8 3h8a4 4 0 0 1 4 4v8a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V7a4 4 0 0 1 4-4z"/>
+               <path d="M4 11h16M9 18l-2 3M15 18l2 3"/><circle cx="8.5" cy="14.5" r=".6"/><circle cx="15.5" cy="14.5" r=".6"/></svg>`,
     };
     const COLOR_TIPO = { bus: "var(--bus)", metro: "var(--metro)" };
 
@@ -212,7 +251,7 @@
     const mapa = L.map("mapa", { zoomControl: false });
     L.control.zoom({ position: "bottomright" }).addTo(mapa);
 
-    // Fondo de OpenStreetMap (sin clave). Se suaviza con CSS (ver .leaflet-tile-pane) para que destaquen los marcadores.
+    // Fondo de OpenStreetMap (sin clave).
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 19,
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
@@ -405,14 +444,163 @@
     function cambiarCiudad(ciudad) {
       ciudadActual = ciudad;
       for (const capa of Object.values(capas)) capa.clearLayers();
-      mapa.setView(CENTROS[ciudad], 13);
       for (const boton of document.querySelectorAll("#ciudades button")) {
         boton.setAttribute("aria-pressed", String(boton.dataset.ciudad === ciudad));
       }
+      if (ciudad === "renfe") {
+        mostrarRenfe();
+        return;
+      }
+      ocultarRenfe();
+      mapa.setView(CENTROS[ciudad], 13);
       pedirTiempo(ciudad);
       cargar(ciudad, "metro");
       cargar(ciudad, "bus");
       cargar(ciudad, "bici");
+    }
+
+    // ================================================================ 8. Trenes de Renfe
+    const capaTrenes = L.layerGroup();        // un punto por tren
+    const capaRecorrido = L.layerGroup();     // las paradas del tren que se ha tocado
+    const marcadoresTren = {};                // id del tren -> su marcador
+    let relojTrenes = null;                   // para volver a pedir los trenes cada 30 s
+    const COLOR_RENFE = "#8a1538";            // igual que --renfe (las líneas del mapa no entienden var())
+
+    // Estaciones principales de las tres ciudades (posiciones del stops.txt de Renfe).
+    // "lado": dónde va el nombre, para que no se pisen las que están muy juntas.
+    const ESTACIONES = [
+      { nombre: "Madrid Puerta de Atocha", latitud: 40.406442, longitud: -3.690886, lado: "bottom" },
+      { nombre: "Madrid Chamartín", latitud: 40.4711789, longitud: -3.6829524, lado: "top" },
+      { nombre: "Barcelona Sants", latitud: 41.3798632, longitud: 2.14101688, lado: "top" },
+      { nombre: "València Joaquín Sorolla", latitud: 39.459051, longitud: -0.382923, lado: "bottom" },
+      { nombre: "València Nord", latitud: 39.4669305, longitud: -0.3772239, lado: "top" },
+    ];
+    const capaEstaciones = L.layerGroup();
+    for (const e of ESTACIONES) {
+      L.marker([e.latitud, e.longitud], {
+        icon: L.divIcon({ className: "marca marca-estacion", iconSize: [22, 22], html: "<div></div>" }),
+        zIndexOffset: -1000,                  // los trenes siempre por encima
+        interactive: false,
+      })
+        .bindTooltip(e.nombre, { permanent: true, direction: e.lado, offset: e.lado === "top" ? [0, -10] : [0, 10],
+                                 className: "etiqueta-estacion" })
+        .addTo(capaEstaciones);
+    }
+
+    // ¿Es una estación de Madrid, Barcelona o València? (en el GTFS empiezan así: "Barcelona-Sants")
+    function esDeLasTresCiudades(nombre) {
+      return /^(Madrid|Barcelona|València)-/.test(nombre);
+    }
+
+    function iconoTren() {
+      return L.divIcon({ className: "marca marca-tren", iconSize: [36, 36],
+                         html: `<div style="background:var(--renfe)">${ICONOS.tren}</div>` });
+    }
+
+    function estadoTren(t) {
+      if (t.retraso === null) return { clase: "sin-datos", frase: "Sin datos de retraso" };
+      if (t.retraso <= 0) return { clase: "", frase: "Puntual" };
+      return { clase: t.retraso > 5 ? "tarde" : "", frase: `${t.retraso} min de retraso` };
+    }
+
+    function popupTren(t) {
+      const estado = estadoTren(t);
+      const donde = t.estacion ? (t.parado ? ` · parado en ${texto(t.estacion)}` : ` · hacia ${texto(t.estacion)}`) : "";
+      let html = `<div class="cabecera" style="background:var(--renfe)">${ICONOS.tren}
+                    <div><b>${texto(t.tren)}</b><small>${texto(t.origen)} → ${texto(t.destino)}</small></div></div>
+                  <div class="cuerpo"><div class="estado-tren ${estado.clase}">${estado.frase}${donde}</div>
+                  <div class="paradas-tren">`;
+      t.paradas.forEach((p, i) => {
+        const hora = i === 0 ? p.salida : p.llegada;     // la primera parada: hora de salida
+        const actual = p.nombre === t.estacion ? "actual" : "";
+        const ciudad = esDeLasTresCiudades(p.nombre) ? "ciudad" : "";
+        html += `<div class="parada-tren ${ciudad} ${actual}"><span>${texto(p.nombre)}</span><span>${hora}</span></div>`;
+      });
+      return html + `</div></div>`;
+    }
+
+    // Las paradas del tren: una línea recta entre estaciones (no es el trazado real de la vía).
+    function dibujarRecorrido(t) {
+      capaRecorrido.clearLayers();
+      const puntos = t.paradas.map(p => [p.latitud, p.longitud]);
+      L.polyline(puntos, { color: COLOR_RENFE, weight: 3, opacity: .6, dashArray: "6 6", interactive: false })
+        .addTo(capaRecorrido);
+      for (const p of t.paradas) {
+        L.circleMarker([p.latitud, p.longitud], { radius: 5, color: "#fff", weight: 2,
+                                                  fillColor: COLOR_RENFE, fillOpacity: 1 })
+          .bindTooltip(`${texto(p.nombre)} · ${p.llegada}`)
+          .addTo(capaRecorrido);
+      }
+    }
+
+    function pedirTrenes() {
+      const cuenta = document.getElementById("cuenta-trenes");
+      fetch("/api/renfe/trenes")
+        .then(respuesta => {
+          if (!respuesta.ok) throw new Error(respuesta.status);
+          return respuesta.json();
+        })
+        .then(trenes => {
+          if (ciudadActual !== "renfe") return;
+          const vistos = new Set();
+          for (const t of trenes) {
+            vistos.add(t.id);
+            let marcador = marcadoresTren[t.id];
+            if (!marcador) {                  // tren nuevo: se crea su marcador
+              marcador = L.marker([t.latitud, t.longitud], { icon: iconoTren(), title: t.tren });
+              marcador.bindPopup("");
+              marcador.on("popupopen", () => {
+                marcador.setPopupContent(popupTren(marcador.tren));
+                dibujarRecorrido(marcador.tren);
+              });
+              marcador.on("popupclose", () => capaRecorrido.clearLayers());
+              marcadoresTren[t.id] = marcador;
+              capaTrenes.addLayer(marcador);
+            }
+            // Tren que ya estaba: solo se mueve (así no se cierra su popup si está abierto)
+            marcador.tren = t;
+            marcador.setLatLng([t.latitud, t.longitud]);
+            if (marcador.isPopupOpen()) marcador.setPopupContent(popupTren(t));
+          }
+          // Los trenes que ya no salen (han llegado) se quitan
+          for (const id of Object.keys(marcadoresTren)) {
+            if (!vistos.has(id)) {
+              capaTrenes.removeLayer(marcadoresTren[id]);
+              delete marcadoresTren[id];
+            }
+          }
+          cuenta.textContent = trenes.length === 0 ? "Ahora mismo no circula ninguno"
+                             : `${trenes.length} circulando ahora`;
+        })
+        .catch(() => {
+          if (ciudadActual === "renfe") cuenta.textContent = "Renfe no responde ahora mismo";
+        });
+    }
+
+    function mostrarRenfe() {
+      document.getElementById("capas").hidden = true;
+      document.getElementById("tiempo").hidden = true;
+      document.getElementById("renfe-info").hidden = false;
+      document.getElementById("cuenta-trenes").textContent = "Cargando…";
+      mapa.addLayer(capaEstaciones);
+      mapa.addLayer(capaRecorrido);
+      mapa.addLayer(capaTrenes);
+      mapa.fitBounds([[39.3, -3.9], [41.6, 2.3]], { padding: [30, 30] });   // las tres ciudades
+      pedirTrenes();
+      relojTrenes = setInterval(pedirTrenes, 30000);
+    }
+
+    function ocultarRenfe() {
+      clearInterval(relojTrenes);
+      capaTrenes.clearLayers();
+      capaRecorrido.clearLayers();
+      for (const id of Object.keys(marcadoresTren)) delete marcadoresTren[id];
+      mapa.removeLayer(capaTrenes);
+      mapa.removeLayer(capaRecorrido);
+      mapa.removeLayer(capaEstaciones);
+      document.getElementById("capas").hidden = false;
+      document.getElementById("tiempo").hidden = false;
+      document.getElementById("renfe-info").hidden = true;
     }
 
     for (const boton of document.querySelectorAll("#ciudades button")) {

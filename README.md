@@ -41,6 +41,8 @@ También se conserva el menú original de `main.py`, que muestra una tabla y gua
 
 La información meteorológica se obtiene de Open-Meteo, sin clave. Las consultas de autobús y metro desde `main.py` y el servidor TCP utilizan las paradas o estaciones configuradas en los módulos de cada ciudad.
 
+Los trenes salen de los datos abiertos de Renfe (horarios GTFS de AVE y Larga Distancia, y posiciones y retrasos en tiempo real), sin clave.
+
 ## Estructura del proyecto
 
 | Archivo | Qué hace |
@@ -61,6 +63,7 @@ La información meteorológica se obtiene de Open-Meteo, sin clave. Las consulta
 | `mapa/paradas_metro.py` | Descarga las estaciones de FGV y mantiene una copia local. |
 | `mapa/paradas_madrid.py` | Descarga los GTFS de la EMT de Madrid y del Metro de Madrid (CRTM) y lee sus paradas. |
 | `mapa/paradas_barcelona.py` | Paradas de bus y estaciones de metro de Barcelona desde la API de TMB. |
+| `mapa/renfe.py` | Trenes de Renfe entre Valencia, Madrid y Barcelona: horarios, posición y retraso. |
 | `mapa/static/index.html` | Interfaz del mapa con Leaflet y OpenStreetMap. |
 | `requirements.txt` | Dependencias generales. |
 | `mapa/requirements.txt` | Dependencias de la aplicación web. |
@@ -138,15 +141,16 @@ python -m uvicorn mapa.api:app --host 127.0.0.1 --port 8000
 
 El resto de paradas se descargan al arrancar (FGV, GTFS de la EMT y del Metro de Madrid, API de TMB con las claves del `.env`) y se guardan en `mapa/gtfs/` y `mapa/cache/` para usarlas si una fuente no responde. El primer arranque tarda más. No hace falta `servidor.py`.
 
-**Qué muestra:** selector de ciudad, tiempo actual y capas de bicis, autobús y metro que se pueden activar y desactivar. Cada estación de bici muestra sus bicis libres (verde: 5 o más, naranja: 1 a 4, rojo: ninguna) y, al tocarla, los anclajes y un aviso si llueve. Al tocar una parada de autobús o metro aparecen las próximas llegadas.
+**Qué muestra:** selector de ciudad, tiempo actual y capas de bicis, autobús y metro que se pueden activar y desactivar. Cada estación de bici muestra sus bicis libres (verde: 5 o más, naranja: 1 a 4, rojo: ninguna) y, al tocarla, los anclajes y un aviso si llueve. Al tocar una parada de autobús o metro aparecen las próximas llegadas. El botón **Renfe** muestra los AVE y Larga Distancia que unen dos de las tres ciudades, con su posición en tiempo real; al tocar un tren aparecen su retraso y sus paradas.
 
-**Cómo obtiene los datos:** usa los módulos de cada ciudad, `filtrado.py` y `Tiempo/tiempo.py` sin modificarlos. Para no saturar las fuentes, guarda las respuestas un tiempo y las comparte entre usuarios (bicis 60 s, llegadas 30 s, tiempo 10 min) y envía como mucho una petición por segundo a cada fuente.
+**Cómo obtiene los datos:** usa los módulos de cada ciudad, `filtrado.py` y `Tiempo/tiempo.py` sin modificarlos. Para no saturar las fuentes, guarda las respuestas un tiempo y las comparte entre usuarios (bicis 60 s, llegadas 30 s, trenes 15 s, tiempo 10 min) y envía como mucho una petición por segundo a cada fuente.
 
 | Ruta GET | Descripción |
 |---|---|
 | `/api/{ciudad}/paradas/{tipo}` | Paradas con coordenadas (`tipo`: `bici`, `bus` o `metro`). |
 | `/api/{ciudad}/info/{tipo}/{id}` | Próximas llegadas de autobús o metro. |
 | `/api/{ciudad}/tiempo` | Temperatura y si llueve. |
+| `/api/renfe/trenes` | Trenes de Renfe del corredor, con posición, retraso y paradas. |
 | `/docs` | Documentación automática de FastAPI. |
 
 `{ciudad}` es `valencia`, `madrid` o `barcelona`. Ejemplos: `/api/valencia/info/bus/1750`, `/api/madrid/info/metro/4_12`.

@@ -57,7 +57,7 @@ La información meteorológica se obtiene de Open-Meteo, sin clave. Las consulta
 | `mapa/cache.py` | Caché en memoria compartida por todos los usuarios y límite de 1 petición por segundo a cada fuente. |
 | `mapa/copia.py` | Copia en disco de las listas de paradas, para usarla si una fuente no responde. |
 | `mapa/gbfs.py` | Posiciones de las estaciones de BiciMAD y Bicing (GBFS `station_information`). |
-| `mapa/paradas_gtfs.py` | Lee las paradas de EMT Valencia del fichero GTFS. |
+| `mapa/paradas_valencia.py` | Lee las paradas de EMT Valencia del fichero GTFS. |
 | `mapa/paradas_metro.py` | Descarga las estaciones de FGV y mantiene una copia local. |
 | `mapa/paradas_madrid.py` | Descarga los GTFS de la EMT de Madrid y del Metro de Madrid (CRTM) y lee sus paradas. |
 | `mapa/paradas_barcelona.py` | Paradas de bus y estaciones de metro de Barcelona desde la API de TMB. |

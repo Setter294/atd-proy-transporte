@@ -54,6 +54,7 @@ def obtener(ciudad, medio):
             for parada in madrid.PARADAS_EMT if token else []:
                 time.sleep(1)
                 datos += madrid.emt(parada, token)
+                
         else:
             for codigo, nombre in madrid.ESTACIONES_METRO.items():
                 time.sleep(1)

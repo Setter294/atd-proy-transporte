@@ -55,7 +55,7 @@ def preparar_respuesta(linea):
         print(
             f"Error al consultar la ciudad {ciudad} y medio {medio}: {type(e).__name__}"
         )
-        return f"ERROR: str{e} error al consultar los datos\r\n"
+        return f"ERROR: {str(e)} error al consultar los datos\r\n"
 
 
 def atender(cliente):

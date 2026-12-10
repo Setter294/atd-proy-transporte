@@ -4,8 +4,10 @@
 """Una peticion por conexion, del tipo: ciudad;medio\r\n Ejemplo: Valencia;bici\r\n
 El servidor devuelve un CSV con los datos filtrados, o un mensaje de error."""
 
+from datetime import datetime
 from socket import *
 import json
+import time
 from main import obtener, consultar_datos, CIUDADES, MEDIOS, mensaje_tiempo
 
 # variables
@@ -43,7 +45,7 @@ def preparar_respuesta(linea):
 
         if medio == "bici":
             aviso = mensaje_tiempo(ciudad)
-            cabecera += aviso
+            cabecera += aviso + "\r\n"
 
         return (
             cabecera
@@ -58,7 +60,13 @@ def preparar_respuesta(linea):
         return f"ERROR: {str(e)} error al consultar los datos\r\n"
 
 
-def atender(cliente):
+def hora_actual():
+    return datetime.now().strftime("%H:%M:%S")
+
+
+def atender(cliente, direccion=None):
+    origen = f"{direccion[0]}:{direccion[1]}" if direccion else "cliente"
+    inicio = time.monotonic()
     cliente.settimeout(
         TIEMPO_ESPERA + 5
     )  # para que no se queda bloqueado indefinidamente esperando datos del cliente
@@ -68,18 +76,46 @@ def atender(cliente):
             linea = entrada.readline(MAX_PETICION + 1)
 
         if not linea:
+            print(
+                f"[{hora_actual()}] Conexión cerrada sin petición por {origen}",
+                flush=True,
+            )
             return
+
+        peticion = linea.decode("utf-8", errors="replace").strip() or "(vacía)"
+        print(
+            f"[{hora_actual()}] Conexión establecida con {origen} -> petición: {peticion}",
+            flush=True,
+        )
         respuesta = preparar_respuesta(linea)
     except TimeoutError:
+        print(
+            f"[{hora_actual()}] Conexión establecida con {origen} -> tiempo de espera agotado",
+            flush=True,
+        )
         respuesta = "ERROR: Tiempo de espera agotado al leer la petición.\r\n"
     except OSError as error:
-        print(f"Error al leer la conexión: {error}")
+        print(
+            f"[{hora_actual()}] Error al leer la conexión con {origen}: {error}",
+            flush=True,
+        )
         return
 
     try:
         cliente.sendall(respuesta.encode("utf-8"))
     except OSError as error:
-        print(f"Error al enviar la respuesta: {error}")
+        print(
+            f"[{hora_actual()}] Error al enviar la respuesta a {origen}: {error}",
+            flush=True,
+        )
+        return
+
+    resumen = respuesta.splitlines()[0] if respuesta else "sin respuesta"
+    duracion = time.monotonic() - inicio
+    print(
+        f"[{hora_actual()}] Cliente {origen} atendido -> {resumen} ({duracion:.1f}s)",
+        flush=True,
+    )
 
 
 def servir():
@@ -88,13 +124,12 @@ def servir():
 
         servidor.bind((HOST, PORT))
         servidor.listen()
-        print(f"Servidor escuchando en {HOST}:{PORT}")
+        print(f"Servidor escuchando en {HOST}:{PORT}", flush=True)
 
         while True:
             cliente, direccion = servidor.accept()
-            print("Conexión establecida con:", direccion)
             with cliente:
-                atender(cliente)
+                atender(cliente, direccion)
 
 
 if __name__ == "__main__":

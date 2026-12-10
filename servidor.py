@@ -124,10 +124,14 @@ def servir():
 
         servidor.bind((HOST, PORT))
         servidor.listen()
+        servidor.settimeout(1.0)
         print(f"Servidor escuchando en {HOST}:{PORT}", flush=True)
 
         while True:
-            cliente, direccion = servidor.accept()
+            try:
+                cliente, direccion = servidor.accept()
+            except TimeoutError:
+                continue
             with cliente:
                 atender(cliente, direccion)
 
